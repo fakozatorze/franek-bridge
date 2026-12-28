@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter
 L, C, A, G = ([], [], [], '')
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 
 def setup(p):
     global L, C, A, G
@@ -48,10 +48,19 @@ def snapshot():
 def bridge(e):
     return bool(re.fullmatch('update\\.franek_bridge_release(_update|_aktualizacja)?', e))
 
+def update_rows(s):
+    rows = []
+    for e in sorted(s):
+        if e.startswith('update.'):
+            a = s[e]['attributes']
+            rows.append([e, s[e]['state'], str(a.get('installed_version') or '')[:80],
+                         str(a.get('latest_version') or '')[:80], a.get('supported_features') or 0])
+    return rows
+
 def status(s):
     ids = [e for e in s if bridge(e)]
     if len(ids) != 1:
-        return ['BRAK LUB NIEJEDNOZNACZNA', '', '', '', '']
+        return ['BRAK' if not ids else 'WIELE', '', '', '', '']
     x = s[ids[0]]
     a = x['attributes']
     return [ids[0], x['state'], a.get('installed_version', ''), a.get('latest_version', ''), a.get('supported_features', 0)]
@@ -107,7 +116,7 @@ def compile_steps(p, s, kind, key):
     return dict(alias=name, mode='restart', triggers=[trig], conditions=cond, actions=seq)
 
 def keep(x):
-    if bridge(x['entity_id']):
+    if x['entity_id'].startswith('update.'):
         return True
     d = x['entity_id'].split('.')[0]
     return d in ('light', 'climate', 'switch', 'automation', 'script', 'scene') or (d == 'sensor' and x['attributes'].get('device_class') == 'temperature') or (d == 'binary_sensor' and x['attributes'].get('device_class') in ('motion', 'occupancy', 'connectivity'))
@@ -301,6 +310,11 @@ def run():
                 parts['Encje!A1:G3000'] = pad(rows, size, 7) if size >= len(rows) else rows
                 parts['Raport!A155:C195'] = pad([['UTC', 'Cel', 'Wynik']] + events, 41, 3)
                 parts['Raport!A209:E210'] = [['Start', 'Wersja', 'Poprzednia', 'Cel', 'Zlecono'], [result, VERSION, update.get('previous', ''), update.get('target', ''), update.get('requested', '')]]
+                updates = update_rows(s)
+                parts['Raport!A213:E300'] = pad([
+                    ['Widoczne encje update', len(updates), 'Pokazano', min(86, len(updates)), stamp],
+                    ['Encja', 'Stan', 'Zainstalowana', 'Dostepna', 'Funkcje']
+                ] + updates, 88, 5)
                 parts['Raport!A205:E206'] = [['Aktualizacja', 'Stan', 'Zainstalowana', 'Dostepna', 'Funkcje'], status(s)]
                 parts['Raport!A198:B202'] = [['Wersja', VERSION], ['UTC', stamp], ['Swiatla', sum((e in s for e in L))], ['Termostaty', sum((e in s for e in C))], ['Niedostepne', sum((x['state'] == 'unavailable' for x in s.values()))]]
             put(parts)

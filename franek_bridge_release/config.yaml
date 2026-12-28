@@ -1,5 +1,5 @@
 name: "Franek Bridge Release"
-version: "1.2.0"
+version: "1.2.1"
 slug: franek_bridge_release
 description: "Mieszkanie - oswietlenie, klimat, diagnostyka i reguly"
 arch: [amd64]
