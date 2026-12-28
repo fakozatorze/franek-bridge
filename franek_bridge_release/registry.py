@@ -53,8 +53,8 @@ def change(op, payload, data, save):
             '(light|sensor|binary_sensor|climate|switch|cover)[.][a-z0-9_]+', e) for e in p['entities']))
         args = dict(url_path=p['path'])
         old = command('lovelace/config', **args)
-        save(data / (p['path'] + '.json'), old)
         new = dict(views=[dict(title=p['title'], cards=[dict(type='entities', entities=p['entities'])])])
+        save(data / (p["path"] + ".json"), dict(old=old, new=new))
         command('lovelace/config/save', config=new, **args)
         require(command('lovelace/config', **args) == new)
         return 'PANEL OK'

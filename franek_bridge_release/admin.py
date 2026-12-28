@@ -8,6 +8,7 @@ import yaml
 import threading
 lock = threading.RLock()
 import registry
+import management
 from vault import backup, supervisor, require
 
 CONFIG = Path('/config')
@@ -23,10 +24,12 @@ def propose(ops, save):
 def _propose(ops, save):
     require(not (CONFIG / 'approved.json').exists())
     require(type(ops) is list and 1 <= len(ops) <= 20)
-    for op in ops:
+    for index, op in enumerate(ops):
         require(type(op) is list and len(op) == 2 and all(type(x) is str for x in op))
-        require(op[0].split(':')[0] in MUTATIONS | {'backup', 'bridge_update', 'app', 'file',
+        require(op[0].split(':')[0] in MUTATIONS | management.OPS | {'backup', 'bridge_update', 'app', 'file',
                 'restore_file', 'update', 'reload', 'restart_core', 'registry', 'maintenance', 'test'})
+        if op[0].split(':')[0] in ('update','bridge_update','restart_core','host_reboot','maintenance'):
+            require(index == len(ops)-1)
     ticket = secrets.token_hex(8)
     req = dict(ticket=ticket, expires=int(time.time()) + 900, ops=ops)
     save(DATA / 'proposal.json', req)
@@ -72,6 +75,8 @@ def write_file(name, content, ha, save):
 
 def perform(e, v, core):
     s = core.snapshot()
+    if e.split(":")[0] in management.OPS:
+        return management.perform(e,v,core,DATA)
     if e.startswith('registry:'):
         return registry.change(e[9:], v, DATA, core.save)
     if e == 'backup':

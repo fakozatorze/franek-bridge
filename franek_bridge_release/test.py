@@ -192,8 +192,11 @@ def build(kind, key, p, s):
     return dict(doc, triggers=[trig], conditions=[], actions=seq)
 
 def save(file, x):
-    tmp = file.with_suffix('.tmp')
-    tmp.write_text(json.dumps(x))
+    tmp = file.with_name('.' + secrets.token_hex(16) + '.tmp')
+    with tmp.open('x') as out:
+        json.dump(x,out)
+        out.flush()
+        os.fsync(out.fileno())
     tmp.replace(file)
 
 def config(cmd, payload, s):
@@ -290,6 +293,8 @@ def execute(e, v, s):
     if e == 'logs' and v == 'summary':
         put({'Raport!A1:E50': pad(diagnostic(), 50, 5)})
         return 'LOGI OK'
+    if e in ('inspect','trace','repositories','logs','integrations','hacs'):
+        return admin.management.report(e, v, sys.modules[__name__])
     if e == 'history':
         put({'Raport!A53:C152': pad(history(v), 100, 3)})
         return 'HISTORIA OK'
@@ -335,6 +340,8 @@ def run():
     result = 'START' if not update else 'ZAINSTALOWANO' if update.get('target') == VERSION else 'SPRAWDZ AKTUALIZACJE'
     while True:
         try:
+            if __name__ == '__main__':
+                (admin.DATA / 'alive').touch()
             try:
                 controls.resume(ha)
                 admin.process(sys.modules[__name__])
@@ -400,6 +407,15 @@ if __name__ == '__main__':
     h.trust_env = False
     h.headers['Authorization'] = 'Bearer ' + os.environ['SUPERVISOR_TOKEN']
     g = AuthorizedSession(Credentials.from_service_account_file('/config/google.json', scopes=['https://www.googleapis.com/auth/spreadsheets']))
+    # Never replay an approval across a crash, restore or upgrade.
+    for path in [admin.CONFIG/'approved.json', admin.DATA/'proposal.json']:
+        path.unlink(missing_ok=True)
+    job = admin.DATA/'progress.json'
+    if job.exists():
+        state = json.loads(job.read_text())
+        if state['stage'] in ('KOPIA','REALIZACJA'):
+            state['stage'] = 'PRZERWANO - SPRAWDŹ STAN HA'
+            save(job, state)
     import panel
     panel.start(profile, save)
     run()
