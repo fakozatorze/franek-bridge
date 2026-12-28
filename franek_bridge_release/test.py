@@ -1,0 +1,325 @@
+import os, time, json, re, secrets, math
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from collections import Counter
+L, C, A, G = ([], [], [], '')
+VERSION = '1.2.0'
+
+def setup(p):
+    global L, C, A, G
+    need(re.fullmatch('[a-zA-Z0-9_-]{20,100}', p['sheet']))
+    for name, d, n in [('lights', 'light', 5), ('climate', 'climate', 3), ('automation', 'automation', 3)]:
+        items = p[name]
+        need(len(items) == n and len(set(items)) == n and all((re.fullmatch(d + '[.][a-z0-9_]+', e) for e in items)))
+    L, C, A = (p['lights'], p['climate'], p['automation'])
+    G = 'https://sheets.googleapis.com/v4/spreadsheets/' + p['sheet'] + '/values'
+B = 'http://supervisor/core/api/'
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec='seconds')
+
+def need(x):
+    if not x:
+        raise ValueError('rejected')
+
+def err(e):
+    return type(e).__name__ + ' ' + str(getattr(getattr(e, 'response', None), 'status_code', ''))
+
+def ha(path, data=None, missing=False, raw=False, params=None):
+    r = h.request('GET' if data is None else 'POST', B + path, json=data, params=params, timeout=15, allow_redirects=False)
+    if missing and r.status_code == 404:
+        return None
+    r.raise_for_status()
+    need(r.status_code in (200, 201))
+    return r.text if raw else r.json()
+
+def put(parts):
+    r = g.post(G + ':batchUpdate', json={'valueInputOption': 'RAW', 'data': [{'range': k, 'values': v} for k, v in parts.items()]}, timeout=15)
+    r.raise_for_status()
+
+def read():
+    r = g.get(G + '/Sterowanie!A2:C2', params={'valueRenderOption': 'FORMULA'}, timeout=8)
+    r.raise_for_status()
+    return (r.json().get('values') or [[]])[0]
+
+def snapshot():
+    return {x['entity_id']: x for x in ha('states') if keep(x)}
+
+def bridge(e):
+    return bool(re.fullmatch('update\\.franek_bridge_release(_update|_aktualizacja)?', e))
+
+def status(s):
+    ids = [e for e in s if bridge(e)]
+    if len(ids) != 1:
+        return ['BRAK LUB NIEJEDNOZNACZNA', '', '', '', '']
+    x = s[ids[0]]
+    a = x['attributes']
+    return [ids[0], x['state'], a.get('installed_version', ''), a.get('latest_version', ''), a.get('supported_features', 0)]
+
+def upgrade(v, s):
+    e, state, old, new, flags = status(s)
+    need(bridge(e) and state == 'on' and (old == VERSION) and (new == v) and re.fullmatch('[0-9]+\\.[0-9]+\\.[0-9]+', v))
+    need(tuple(map(int, v.split('.'))) > tuple(map(int, VERSION.split('.'))) and flags & 1 and flags & 8)
+    need(s[e]['attributes'].get('in_progress') is False)
+    need(ha('states/' + e)['attributes'].get('latest_version') == v)
+    save(Path('/data/pending.json'), dict(target=v, previous=VERSION, requested=now()))
+    ha('services/update/install', {'entity_id': e, 'backup': True, **({'version': v} if flags & 2 else {})})
+    return 'ZLECONO - SPRAWDZ WERSJE'
+
+def compile_steps(p, s, kind, key):
+    need(kind in ('automation', 'script') and isinstance(p, dict) and (set(p) <= {'steps', 'at', 'motion', 'sun', 'days', 'dark'}))
+    need(re.fullmatch('fb_[a-z][a-z0-9_]{0,35}', key))
+    steps = p['steps']
+    need(type(steps) == list and 1 <= len(steps) <= 15)
+    seq = []
+    duration = 0
+    for pair in steps:
+        need(type(pair) == list and len(pair) == 2)
+        e, v = pair
+        if e == 'wait':
+            need(type(v) == int and 1 <= v <= 10800)
+            duration += v
+            need(duration <= 10800)
+            seq.append({'delay': {'seconds': v}})
+        elif e in C:
+            need(type(v) in (float, int) and math.isfinite(v) and (16 <= v <= 24))
+            seq.append({'action': 'climate.set_temperature', 'target': {'entity_id': e}, 'data': {'temperature': v}})
+        else:
+            seq.append(action(e, v))
+    name = 'FB ' + key[3:].replace('_', ' ')
+    if kind == 'script':
+        need(len(p) == 1)
+        return dict(alias=name, mode='restart', sequence=seq)
+    need(sum((k in p for k in ('at', 'motion', 'sun'))) == 1)
+    if 'sun' in p:
+        need(p['sun'] in ('sunrise', 'sunset'))
+        trig = {'trigger': 'sun', 'event': p['sun']}
+    else:
+        trig = build(kind, key, {'lights': {L[0]: 'on'}, **{k: p[k] for k in ('at', 'motion') if k in p}}, s)['triggers'][0]
+    cond = []
+    if 'days' in p:
+        days = p['days']
+        need(type(days) == list and 1 <= len(days) <= 7 and all((x in ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun') for x in days)))
+        cond.append({'condition': 'time', 'weekday': days})
+    if 'dark' in p:
+        need(p['dark'] is True)
+        cond.append({'condition': 'state', 'entity_id': 'sun.sun', 'state': 'below_horizon'})
+    return dict(alias=name, mode='restart', triggers=[trig], conditions=cond, actions=seq)
+
+def keep(x):
+    if bridge(x['entity_id']):
+        return True
+    d = x['entity_id'].split('.')[0]
+    return d in ('light', 'climate', 'switch', 'automation', 'script', 'scene') or (d == 'sensor' and x['attributes'].get('device_class') == 'temperature') or (d == 'binary_sensor' and x['attributes'].get('device_class') in ('motion', 'occupancy', 'connectivity'))
+
+def table(s, stamp):
+    rows = [['Typ', 'Nazwa', 'Entity ID', 'Stan', 'Temperatura aktualna', 'Nastawa', 'Odczyt UTC']]
+    for e, x in sorted(s.items()):
+        a = x['attributes']
+        d = e.split('.')[0]
+        rows.append([d, str(a.get('friendly_name', ''))[:150], e, x['state'][:90], x['state'] if d == 'sensor' else a.get('current_temperature', ''), a.get('temperature', ''), stamp])
+    need(1 < len(rows) <= 3000)
+    return rows
+
+def pad(rows, n, w):
+    return rows[:n] + [[''] * w for _ in range(max(0, n - len(rows)))]
+
+def diagnostic():
+    log = ha('error_log', raw=True)[-500000:]
+    counts = Counter()
+    for line in log.splitlines():
+        m = re.search('\\b(ERROR|WARNING|CRITICAL)\\b.*?\\[([a-zA-Z0-9_.]+)\\]', line)
+        if m:
+            label = next((x for x in ('timeout', 'authentication', 'unavailable', 'failed', 'connection') if x in line.lower()), 'inne')
+            counts[m[1], m[2], label] += 1
+    return [[now(), 'Poziom', 'Modul', 'Kategoria', 'Liczba']] + [['', *k, n] for k, n in counts.most_common(49)]
+
+def history(e):
+    need(e in L + C + A)
+    start = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat(timespec='seconds')
+    rows = ha('history/period/' + start, params={'filter_entity_id': e, 'minimal_response': '1'})
+    return [[now(), e, 'Stan']] + [['', x.get('last_changed', ''), x['state']] for x in (rows[0] if rows else [])[-99:]]
+
+def action(e, v):
+    need(e in L and v in ('on', 'off'))
+    return {'action': 'light.turn_' + v, 'target': {'entity_id': e}}
+
+def build(kind, key, p, s):
+    if isinstance(p, dict) and 'steps' in p:
+        return compile_steps(p, s, kind, key)
+    need(re.fullmatch('fb_[a-z][a-z0-9_]{0,35}', key))
+    name = 'FB ' + key[3:].replace('_', ' ')
+    need(isinstance(p, dict) and set(p) <= {'lights', 'at', 'motion', 'minutes'})
+    ls = p['lights']
+    need(isinstance(ls, dict) and 1 <= len(ls) <= 5)
+    seq = [action(e, v) for e, v in ls.items()]
+    if kind == 'scene':
+        need(len(p) == 1)
+        return {'name': name, 'entities': {e: {'state': v} for e, v in ls.items()}}
+    n = p.get('minutes', 0)
+    need(type(n) == int and 0 <= n <= 180)
+    if n:
+        need(set(ls.values()) == {'on'})
+        seq += [{'delay': {'minutes': n}}] + [action(e, 'off') for e in ls]
+    doc = {'alias': name, 'mode': 'restart'}
+    if kind == 'script':
+        need('at' not in p and 'motion' not in p)
+        return dict(doc, sequence=seq)
+    need(kind == 'automation' and ('at' in p) != ('motion' in p))
+    if 'at' in p:
+        need(re.fullmatch('(?:[01][0-9]|2[0-3]):[0-5][0-9]', p['at']))
+        trig = {'trigger': 'time', 'at': p['at'] + ':00'}
+    else:
+        e = p['motion']
+        need(e in s and e.startswith('binary_sensor.') and (s[e]['attributes'].get('device_class') in ('motion', 'occupancy')))
+        trig = {'trigger': 'state', 'entity_id': e, 'from': 'off', 'to': 'on'}
+    return dict(doc, triggers=[trig], conditions=[], actions=seq)
+
+def save(file, x):
+    tmp = file.with_suffix('.tmp')
+    tmp.write_text(json.dumps(x))
+    tmp.replace(file)
+
+def config(cmd, payload, s):
+    op, kind, key = cmd.split(':')
+    need(kind in ('automation', 'script', 'scene') and re.fullmatch('fb_[a-z][a-z0-9_]{0,35}', key))
+    path = 'config/' + kind + '/config/' + key
+    file = Path('/data') / (kind + '_' + key + '.json')
+    prior = json.loads(file.read_text()) if file.exists() else None
+    live = ha(path, missing=True)
+    if op == 'preview':
+        return json.dumps(build(kind, key, json.loads(payload), s), ensure_ascii=False)
+    if op in ('enable', 'disable'):
+        need(kind == 'automation' and prior and (live == prior['live']) and (live is not None))
+        ids = [i for i in s if i.startswith('automation.') and s[i]['attributes'].get('id') == key]
+        need(len(ids) == 1)
+        goal = 'on' if op == 'enable' else 'off'
+        ha('services/automation/turn_' + goal, {'entity_id': ids[0]})
+        return 'OK' if ha('states/' + ids[0])['state'] == goal else 'NIEPOTWIERDZONE'
+    if op == 'run':
+        need(kind in ('script', 'scene') and prior and (live == prior['live']) and (live is not None))
+        entity = kind + '.' + key
+        if kind == 'scene':
+            ids = [i for i in s if i.startswith('scene.') and s[i]['attributes'].get('id') == key]
+            need(len(ids) == 1)
+            entity = ids[0]
+        need(entity in s and s[entity]['attributes'].get('friendly_name') == 'FB ' + key[3:].replace('_', ' '))
+        ha('services/' + kind + '/turn_on', {'entity_id': entity})
+        return 'WYSŁANO ' + entity
+    if op == 'check':
+        need(live is not None and prior and (live == prior['live']))
+        return json.dumps(prior['spec'])
+    if op == 'create':
+        need(live is None and prior is None)
+    else:
+        need(op in ('edit', 'undo') and prior and (live is not None) and (live == prior['live']))
+    spec = prior['before'] if op == 'undo' else json.loads(payload)
+    new = build(kind, key, spec, s)
+    if prior:
+        save(file.with_suffix('.bak'), prior)
+    save(file.with_suffix('.pending'), {'old': prior, 'spec': spec, 'requested': now()})
+    ha(path, new)
+    actual = ha(path)
+    need(isinstance(actual, dict) and actual.get('alias', actual.get('name')) == new.get('alias', new.get('name')))
+    save(file, {'spec': spec, 'live': actual, 'before': prior['spec'] if prior else None})
+    file.with_suffix('.pending').unlink(missing_ok=True)
+    return 'ZAPIS HA ' + key
+
+def execute(e, v, s):
+    if e == 'diagnostics' and v == 'check':
+        return 'HA OK, ' + str(len(s)) + ' encji; ' + str(sum((i in s for i in L + C))) + '/8; ' + VERSION
+    if e == 'bridge_update':
+        return upgrade(v, s)
+    if e == 'logs' and v == 'summary':
+        put({'Raport!A1:E50': pad(diagnostic(), 50, 5)})
+        return 'LOGI OK'
+    if e == 'history':
+        put({'Raport!A53:C152': pad(history(v), 100, 3)})
+        return 'HISTORIA OK'
+    if ':' in e:
+        return config(e, v, s)
+    need(e in s and s[e]['state'] not in ('unknown', 'unavailable'))
+    if e in C:
+        a = s[e]['attributes']
+        t = float(v.replace(',', '.'))
+        need(math.isfinite(t) and max(16, float(a.get('min_temp', 16))) <= t <= min(24, float(a.get('max_temp', 24))) and (s[e]['state'] == 'heat'))
+        ha('services/climate/set_temperature', {'entity_id': e, 'temperature': t})
+    else:
+        need((e in L or e in A) and v in ('on', 'off'))
+        if s[e]['state'] != v:
+            ha('services/' + e.split('.')[0] + '/turn_' + v, {'entity_id': e})
+    for i in range(5):
+        x = ha('states/' + e)
+        if e in C:
+            if abs(float(x['attributes']['temperature']) - t) < 0.051:
+                return 'OK'
+        elif x['state'] == v:
+            return 'OK'
+        time.sleep(1)
+    return 'NIEPOTWIERDZONE'
+
+def fresh(a, key, end):
+    return len(a) == 3 and all((isinstance(z, str) and 0 < len(z) <= 1500 for z in a)) and (a[0] == key) and (time.monotonic() < end)
+
+def nonce():
+    return ('fb1_' + secrets.token_hex(12), time.monotonic() + 120)
+
+def run():
+    key, end = nonce()
+    last = ['GOTOWY', '', '', '']
+    next_sync = 0
+    size = 3000
+    audit = Path('/data/audit.json')
+    events = json.loads(audit.read_text()) if audit.exists() else []
+    print('Franek', VERSION, 'start')
+    pending = Path('/data/pending.json')
+    update = json.loads(pending.read_text()) if pending.exists() else {}
+    result = 'START' if not update else 'ZAINSTALOWANO' if update.get('target') == VERSION else 'SPRAWDZ AKTUALIZACJE'
+    while True:
+        try:
+            if time.monotonic() >= end:
+                key, end = nonce()
+            a = read()
+            s = snapshot()
+            if fresh(a, key, end):
+                old, e, v = a
+                key, end = nonce()
+                last = ['NIEPOTWIERDZONE', old, e[:100], v[:100]]
+                try:
+                    last[0] = execute(e, v, s)
+                except Exception as ex:
+                    last[0] = 'BLAD ' + err(ex)
+                events = ([[now(), e[:100], last[0]]] + events)[:40]
+                save(audit, events)
+                next_sync = 0
+                s = snapshot()
+            stamp = now()
+            parts = {'Sterowanie!A4:F10': [[key, stamp] + last, ['Encja', 'Stan HA']] + [[e, s.get(e, {}).get('state', 'brak')] for e in L]}
+            sync = time.monotonic() >= next_sync
+            if sync:
+                rows = table(s, stamp)
+                parts['Encje!A1:G3000'] = pad(rows, size, 7) if size >= len(rows) else rows
+                parts['Raport!A155:C195'] = pad([['UTC', 'Cel', 'Wynik']] + events, 41, 3)
+                parts['Raport!A209:E210'] = [['Start', 'Wersja', 'Poprzednia', 'Cel', 'Zlecono'], [result, VERSION, update.get('previous', ''), update.get('target', ''), update.get('requested', '')]]
+                parts['Raport!A205:E206'] = [['Aktualizacja', 'Stan', 'Zainstalowana', 'Dostepna', 'Funkcje'], status(s)]
+                parts['Raport!A198:B202'] = [['Wersja', VERSION], ['UTC', stamp], ['Swiatla', sum((e in s for e in L))], ['Termostaty', sum((e in s for e in C))], ['Niedostepne', sum((x['state'] == 'unavailable' for x in s.values()))]]
+            put(parts)
+            if sync:
+                if not next_sync:
+                    print('Synchronizacja OK', len(rows) - 1)
+                size = len(rows)
+                next_sync = time.monotonic() + 60
+            time.sleep(10)
+        except Exception as ex:
+            print('BLAD', err(ex))
+            time.sleep(20)
+if __name__ == '__main__':
+    setup(json.loads(Path('/config/profile.json').read_text(encoding='utf-8-sig')))
+    import requests
+    from google.oauth2.service_account import Credentials
+    from google.auth.transport.requests import AuthorizedSession
+    h = requests.Session()
+    h.trust_env = False
+    h.headers['Authorization'] = 'Bearer ' + os.environ['SUPERVISOR_TOKEN']
+    g = AuthorizedSession(Credentials.from_service_account_file('/config/google.json', scopes=['https://www.googleapis.com/auth/spreadsheets']))
+    run()

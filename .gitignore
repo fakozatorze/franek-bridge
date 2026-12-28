@@ -1,0 +1,6 @@
+**/*.json
+**/*.pem
+**/.env*
+**/__pycache__/
+*.zip
+*.ps1
