@@ -51,15 +51,54 @@ def batch(raw, states, profile, ha, simulate=False):
     if simulate:
         return json.dumps(calls)
     result = []
+    waiting = {}
     for path, data in calls:
         e = data['entity_id']
+        record = [e, 'niepotwierdzone']
+        result.append(record)
         try:
             ha('services/' + path, data)
-            result.append([e, 'wysłano'])
+            waiting[e] = path, data, record
         except Exception:
-            result.append([e, 'niepotwierdzone'])
             break
+    for attempt in range(5):
+        if not waiting:
+            break
+        if attempt:
+            time.sleep(1)
+        try:
+            live = {x['entity_id']:x for x in ha('states')}
+        except Exception:
+            break
+        for e, (path, data, record) in list(waiting.items()):
+            row = live.get(e, {})
+            if matches(path, data, row):
+                record[1] = 'OK'
+                del waiting[e]
     return json.dumps(result, ensure_ascii=False)
+
+
+def matches(path, data, row):
+    state = row.get('state')
+    attrs = row.get('attributes',{})
+    if state in (None, 'unavailable','unknown'):
+        return False
+    if path.startswith('cover/'):
+        return state == {'cover/open_cover':'open','cover/close_cover':'closed'}.get(path)
+    try:
+        if path == 'climate/set_temperature':
+            return abs(float(attrs['temperature']) - data['temperature']) < .051
+        if state != ('on' if path.endswith('/turn_on') else 'off'):
+            return False
+        if 'brightness_pct' in data and abs(attrs['brightness'] - data['brightness_pct']*2.55) > 2:
+            return False
+        if 'rgb_color' in data and list(attrs['rgb_color']) != data['rgb_color']:
+            return False
+        if 'color_temp_kelvin' in data and abs(attrs['color_temp_kelvin'] - data['color_temp_kelvin']) > 50:
+            return False
+        return True
+    except (ValueError,TypeError,KeyError):
+        return False
 
 
 def report(states, profile):

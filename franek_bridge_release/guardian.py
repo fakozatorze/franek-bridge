@@ -50,7 +50,7 @@ def run():
             break
         PULSE.touch()
         started = time.monotonic()
-        child = subprocess.Popen([sys.executable,'-u','/test.py'])
+        child = subprocess.Popen([sys.executable,'-u',str(Path(__file__).with_name('test.py'))])
         try:
             while not stop and child.poll() is None and not SWITCH.exists():
                 try:

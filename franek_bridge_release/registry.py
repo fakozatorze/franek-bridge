@@ -90,3 +90,39 @@ def change(op, payload, data, save):
     result = current()
     require(all(result.get(k) == v for k,v in p.items()))
     return 'REJESTR OK'
+
+
+def cards(payload, data, save):
+    """Edit a single built-in card on an existing storage dashboard."""
+    import copy
+    from management import digest
+    p = json.loads(payload)
+    path = p['path']
+    require(re.fullmatch('fb-[a-z0-9-]+',path))
+    old = command('lovelace/config',url_path=path)
+    require(digest(old)==p['revision'])
+    new = copy.deepcopy(old)
+    view = p['view']
+    require(type(view) is int and 0 <= view < len(new['views']))
+    items = new['views'][view]['cards']
+    i = p['index']
+    require(type(i) is int and 0 <= i <= len(items))
+    if p['op']=='remove':
+        items.pop(i)
+    else:
+        card = p['card']
+        require(card['type'] in ('entities','tile','gauge','thermostat','history-graph','sensor','light'))
+        require(set(card) <= {'type','entity','entities','title','name','min','max','hours_to_show'})
+        entities = card.get('entities',[card.get('entity')])
+        require(isinstance(entities,list) and entities and all(
+            re.fullmatch('[a-z_]+[.][a-z0-9_]+', e) for e in entities))
+        if p['op']=='add':
+            items.insert(i,card)
+        else:
+            require(p['op']=='replace')
+            items[i] = card
+    save(data/(path+'.json'),dict(old=old,new=new))
+    require(command('lovelace/config',url_path=path)==old)
+    command('lovelace/config/save',url_path=path,config=new)
+    require(command('lovelace/config',url_path=path)==new)
+    return 'KARTA OK'

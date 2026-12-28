@@ -1,4 +1,7 @@
 FROM python:3.13-slim
-RUN pip install --no-cache-dir google-auth requests cryptography PyYAML 'websockets>=15,<17'
-COPY *.py /
-CMD ["python", "-u", "/guardian.py"]
+WORKDIR /opt/franek
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt
+COPY *.py ./
+RUN python -c "import requests, yaml, websockets.sync.client, google.oauth2.service_account, google.auth.transport.requests, panel, guardian, admin, controls, vault"
+CMD ["python", "-u", "guardian.py"]

@@ -1,6 +1,10 @@
-# 2.0.0 • wersja robocza
+# 2.0.0
 
-Sesje, kopie Drive, lokalna akceptacja, sterowanie grupowe, diagnostyka, rejestry i operacje Supervisora. Wymaga migracji i prób przed wdrożeniem.
+- Zachowanie istniejącego profilu 1.2.1 oraz prywatna instrukcja dla kolejnych rozmów.
+- Sterowanie grupowe z kontrolą stanów, harmonogramy, diagnostyka i tryb serwisowy.
+- Zatwierdzanie sesji w panelu Ingress, szyfrowane kopie na Dysku i retencja trzech kopii.
+- Edycja reguł i kart, operacje administracyjne oraz nadzór nad procesem.
+- Wymagana ręczna aktualizacja. Sprawdź uprawnienia oraz zachowaj kopię przed migracją.
 
 # 1.2.1
 

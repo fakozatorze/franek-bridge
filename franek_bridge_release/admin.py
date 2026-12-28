@@ -153,5 +153,8 @@ def process(core):
             state['done'] += 1
         state['stage'] = 'OBSŁUŻONO'
     except Exception as exc:
-        state['stage'] = 'STOP ' + state['stage'] + ' ' + core.err(exc)
+        if isinstance(exc, FileNotFoundError) and state['stage'] == 'KOPIA':
+            state['stage'] = 'STOP KOPIA - sprawdź vault.json'
+        else:
+            state['stage'] = 'STOP ' + state['stage'] + ' ' + core.err(exc)
     core.save(status, state)

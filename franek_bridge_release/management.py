@@ -5,7 +5,7 @@ import re
 import registry
 from vault import require, supervisor, ROOT
 
-OPS = {'repository', 'entry', 'setup', 'rule', 'rollback', 'mobile', 'account', 'app_options',
+OPS = {'card', 'repository', 'entry', 'setup', 'rule', 'rollback', 'mobile', 'account', 'app_options',
        'dashboard_undo', 'helper', 'host_reboot', 'schedule'}
 SLUG = '[a-z0-9_]+'
 ID = '[A-Za-z0-9_-]+'
@@ -22,6 +22,11 @@ def rule_path(target):
 
 
 def report(e, v, core):
+    if e == 'dashboard':
+        require(re.fullmatch('fb-[a-z0-9-]+',v))
+        panel = registry.command('lovelace/config',url_path=v)
+        return json.dumps(dict(revision=digest(panel),views=[[c.get('type') for c in x.get('cards',[])]
+                                                          for x in panel.get('views',[])]))
     if e == 'inspect':
         data = core.ha(rule_path(v))
         return json.dumps(dict(revision=digest(data), mode=data.get('mode'),
@@ -84,6 +89,8 @@ def edit(target, payload, undo, core, folder):
 
 def perform(e,v,core,folder):
     op, _, target = e.partition(':')
+    if op == 'card':
+        return registry.cards(v, folder, core.save)
     if op in ('rule','rollback'):
         return edit(target,v,op=='rollback',core,folder)
     if op == 'repository':

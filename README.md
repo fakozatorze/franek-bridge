@@ -1,14 +1,23 @@
-> **Wersja rozwojowa 2.0.0**. Nie wdrażaj na działającym HA. [Zakres i ograniczenia](franek_bridge_release/DOCS.md).
+# Franek Bridge 2.0.0
 
-# Franek Bridge Release
+Aplikacja do Home Assistant OS na amd64. Zachowuje protokół arkusza 1.2.1. Zmiany administracyjne wymagają zatwierdzenia i zweryfikowanej kopii na Dysku Google. Obsługa z innych rozmów wymaga skonfigurowania instrukcji ChatGPT i dostępu rozmowy do edycji Arkuszy Google.
 
-Dodatek dla Home Assistant OS (amd64). Home Assistant buduje obraz na urządzeniu. Dodaj adres zaufanego repozytorium Git w sklepie aplikacji. Uruchom tylko jedną instancję dla danego arkusza. Instrukcja jest w pliku [DOCS.md](franek_bridge_release/DOCS.md).
+- [Instalacja i aktualizacja z 1.2.1](INSTALL.md)
+- [Konfiguracja, komendy i ograniczenia](franek_bridge_release/DOCS.md)
+- [Historia zmian](franek_bridge_release/CHANGELOG.md)
 
-## Bezpieczeństwo
+## Uprawnienia
 
-Dodatek korzysta z administracyjnego API Core. Osoby z prawem edycji arkusza mogą sterować dopuszczonymi urządzeniami. Kod jednorazowy ogranicza powtórki, ale nie identyfikuje autora. Nie udostępniaj arkusza publicznie. Udostępnij tylko ten arkusz dedykowanemu kontu usługi. Edytorzy repozytorium mogą zmieniać przyszły kod aplikacji. Ogranicz zapis i chroń konto wieloskładnikowo.
+Aplikacja korzysta z administracyjnego API HA i roli manager Supervisora. Chroń dostęp do repozytorium, katalogu aplikacji i arkusza. Kod jednorazowy ogranicza powtórki, nie identyfikuje autora. Nie publikuj kluczy, profilu, treści prywatnych zleceń ani logów. Nie podłączaj alarmów, zamków i obwodów krytycznych do arkusza.
 
-## Wydania
+## Weryfikacja
 
-Uruchom `python tests/check.py` z Pythonem 3.12+ i PyYAML. Zmieniaj numer w config.yaml, test.py i zestawie testowym razem. Wydania wymagające ręcznej migracji oznacz przez breaking_versions. Do publikacji użyj pojedynczego zatwierdzenia po przejściu testów. Nie publikuj plików konfiguracyjnych użytkownika, archiwów ani logów.
-Testy rozszerzone uruchom poleceniem `python -m unittest discover -s tests -p "safety*.py"`.
+Polecenia dla Pythona 3.13 w katalogu głównym
+
+```sh
+python -m pip install -r franek_bridge_release/requirements.txt
+python tests/check.py
+python -m unittest discover -s tests -p 'safety*.py'
+```
+
+Testy lokalne korzystają z symulowanych usług. Budowę obrazu i działanie na danej instalacji potwierdza dopiero uruchomienie na HA OS. Nie ma gwarancji zgodności wewnętrznych API z każdą wersją Core.

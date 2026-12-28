@@ -1,6 +1,16 @@
-# Franek Bridge 2.0.0 • gałąź rozwojowa
+# Franek Bridge 2.0.0
 
-Nie instaluj na systemie produkcyjnym. Obowiązuje dokumentacja poniżej. Sekcja starszego protokołu na końcu służy wyłącznie do porównania.
+Przed aktualizacją z 1.2.1 wykonaj i pobierz pełną kopię HA oraz zachowaj klucz odzyskiwania poza HA. Użyj aktualizacji istniejącej aplikacji. [Pełna instrukcja instalacji](https://github.com/fakozatorze/franek-bridge/blob/main/INSTALL.md).
+
+Przykład struktury prywatnego profilu dla nowej instalacji. Zachowaj istniejący profil przy aktualizacji.
+
+```json
+{"sheet":"IDENTYFIKATOR_PRYWATNEGO_ARKUSZA","lights":["light.example"],"climate":["climate.example"],"automation":["automation.example"],"watch":["light.example"]}
+```
+
+## Dostęp z innych czatów
+
+Rozwiń w panelu pozycję Obsługa w innych czatach i dodaj wygenerowany tekst do instrukcji niestandardowych ChatGPT. Możesz również użyć pliku czaty.txt obok profilu. Rozmowa musi mieć uprawnienia do edycji Arkuszy Google. Polecenie access / list pokazuje zakres sterowania. Jednocześnie obsługiwane jest jedno polecenie. Wykorzystujemy obszar Sterowanie D5:F10 na opis protokołu.
 
 ## Migracja z 1.2.1
 
@@ -22,7 +32,7 @@ W profile.json trzy wymagane listy lights, climate i automation mają po 1–200
 A2:C2 i potwierdzenia jak w 1.2.1. Limit parametru to 1500 znaków. Oprócz dotychczasowych poleceń dostępne są poniższe pary.
 
 - report / technical, system / stats, apps / list, registry / summary, energy / cost, notify / test. Brak dostępnego API w raporcie oznaczamy null. Monitor zgłasza do HA utratę dostępności watch po 180 sekundach i powrót urządzeń. Działa w pętli aplikacji.
-- simulate lub batch z parametrem [["light.example",{"brightness_pct":45}],["climate.example",20]]. Symulacja sprawdza składnię, dostępność, zakresy i sprzeczne cele. Nie przewiduje zachowania sprzętu. Obsługiwane są też rgb_color, color_temp_kelvin, switch on/off oraz cover open/close/stop. Wynik wysłano wymaga potwierdzenia stanem. Przy błędzie wykonane operacje pozostają w mocy.
+- simulate lub batch z parametrem [["light.example",{"brightness_pct":45}],["climate.example",20]]. Symulacja sprawdza składnię, dostępność, zakresy i sprzeczne cele. Nie przewiduje zachowania sprzętu. Obsługiwane są też rgb_color, color_temp_kelvin, switch on/off oraz cover open/close/stop. Wynik OK wymaga potwierdzenia stanem. Zatrzymanie rolety i długotrwały ruch mogą pozostać bez potwierdzenia. Przy błędzie wykonane operacje pozostają w mocy.
 - preview i check działają bez zapisu. create, edit, undo, delete, run, stop, trigger, enable, disable, bridge_update, backup i maintenance tworzą wniosek. Do usunięcia i wyzwolenia użyj parametru confirm. Harmonogramy realizują reguły automation z at i days. Sterowanie istniejącą automatyzacją dopuszczoną w profilu przez on/off pozostaje bieżącym sterowaniem.
 - maintenance przyjmuje {"ids":["automation.example"],"minutes":15}. Wstrzymuje tylko aktywne automatyzacje, bez przerywania rozpoczętych akcji. Wznowienie przez resume / confirm albo po terminie, gdy działa mostek i HA. Stan przetrwa restart. Przy awarii włącz je ręcznie. Do wznowienia następne sesje są blokowane.
 
@@ -39,9 +49,33 @@ Dodatkowe operacje w session wymagają parametru tekstowego, także dla JSON.
 - file:demo.yaml zapisuje YAML w podkatalogu franek konfiguracji HA. restore_file:demo.yaml cofa ostatnią zgodną rewizję. Nie ma dostępu do plików nadrzędnych przez te komendy. HA sprawdza jedynie konfigurację, którą faktycznie wczytuje. Sam zapis nie włącza pliku do konfiguracji. Traktuj treść YAML jak kod.
 - registry:areas, floors, entities, devices i users zmieniają wybrane pola. Parametr to obiekt z identyfikatorem i zmianą np. {"entity_id":"light.example","name":"Lampa"}. Użytkownicy mają tylko zmianę nazwy poza właścicielem i kontami systemowymi. registry:integration_reload przyjmuje entry_id. registry:dashboard zastępuje cały istniejący panel fb- przez pojedynczą kartę encji na podstawie path, title, entities. Wcześniejsza treść zostaje w /data. Interfejsy WebSocket wymagają sprawdzenia zgodności na HA.
 
-## Ograniczenia przed wydaniem
+## Administracja i obsługa telefonu
 
-Wymagane są testy z HA OS w izolacji, prawdziwym kontem testowym Drive, awarią transferu i odtworzeniem. Nie ma jeszcze pełnej obsługi kont i uprawnień, HACS, konfiguracji integracji i repozytoriów, edycji dowolnych starszych automatyzacji, analizy śladów, mobilnych powiadomień, kompletnego edytora paneli ani niezależnego procesu ratunkowego. Nie ma gwarancji zgodności wszystkich wywołań z danym wydaniem HA. Zakres wyklucza router i multimedia.
+Opcjonalnie dodaj owner_id w profile.json. Wpisz identyfikator swojego konta właściciela z HA, nie nazwę użytkownika. Po restarcie otwórz panel dodatku w HA na telefonie. Tylko wskazany identyfikator przekazany przez Ingress ma dostęp. Bez tego pola panel próbuje ustalić jedynego aktywnego właściciela z rejestru HA. Gdy identyfikacja zawiedzie, odmawia dostępu i pozostaje metoda plikowa. Nie przekierowuj portów. Zatwierdzenie w panelu zastępuje zmianę nazwy pliku. Zawsze porównaj numer wniosku i cały pakiet. Po restarcie wcześniejsze zgody tracą ważność. Kto może edytować katalog aplikacji, może zmienić właściciela panelu. Ogranicz dostęp do udziału.
+
+Poniższe odczyty używają pary celu i parametru w arkuszu.
+
+- inspect / automation:ID zwraca skrót rewizji starszej reguły i rozmiar sekcji. Podaj identyfikator konfiguracji, który może się różnić od nazwy encji. trace / automation:ID pokazuje do dziesięciu skrótów przebiegów, bez wartości zmiennych.
+- integrations / list, hacs / list i repositories / list zwracają spisy. Dla aktualizacji HACS używa się update:update.ENCJA w sesji. Pobieranie nowych projektów i autoryzacja HACS pozostają w natywnym interfejsie.
+- dashboard / fb-demo zwraca rewizję i układ typów kart. logs / supervisor oraz logs / app:SLUG zliczają kategorie w pierwszych 512000 bajtach. notify / dismiss usuwa testowy komunikat.
+
+Operacje niżej umieszczaj w session jako pary. Drugie pole pary musi być napisem. Aby przekazać obiekt JSON, zamień go na tekst JSON przed zakodowaniem całej tablicy. Żadnych haseł, tokenów ani prywatnych danych w arkuszu.
+
+- rule:automation:ID z obiektem zawierającym revision oraz changes edytuje wskazane pola istniejącej reguły. Działa też dla script i scene. rollback:automation:ID z confirm cofa ostatnią zgodną zmianę. Reguły fb_ mają odrębne create, edit i undo. Przed akceptacją przejrzyj kod i wszystkie wywołania usług.
+- mobile:mobile_app_NAZWA przyjmuje krótki tekst. Dodaj mobile_app_NAZWA do lokalnej listy phones. account:ID obsługuje activate i deactivate dla zwykłych użytkowników. Konta administracyjne, hasła, MFA, przydzielanie ról, tworzenie i kasowanie kont obsługuj w HA.
+- repository:add przyjmuje zaufany adres HTTPS repozytorium aplikacji GitHub. repository:remove przyjmuje ośmioznakowy identyfikator repozytorium. repository:refresh wymaga confirm. app_options:SLUG przyjmuje zmiany opcji dozwolonych w profilu app_fields, np. {"core_demo":["log_level"]}. Nie dodawaj pól poleceń, dostępu do plików ani sekretów.
+- setup:DOMENA dotyczy prostego kroku bez poświadczeń. Dozwolone domeny określ w integrations. entry:ID przyjmuje reload lub remove. Usuwanie dotyczy wyłącznie removable_entries. Wieloetapowe formularze, OAuth i wpisywanie kluczy wymagają panelu HA.
+- helper:DOMENA tworzy pomocnik nazwany od FB ze spacją. Obsługiwane domeny to input_boolean, input_number, input_text, input_datetime, timer i schedule. schedule:fb_NAZWA przyjmuje dni tygodnia po angielsku i przedziały HA.
+- card z polami path, revision, view, index, op oraz card dodaje lub zmienia jedną kartę na panelu fb-. Indeksy od zera. Operacje add, replace i remove dotyczą zwykłych widoków z listą cards. Dla remove pomiń card. dashboard_undo:fb-demo z confirm przywraca ostatni zgodny zapis panelu.
+- host_reboot z confirm zleca restart hosta. Aktualizację, restart lub maintenance umieszczaj na końcu. Wynik OBSŁUŻONO oznacza zakończenie obsługi żądań. Potwierdź faktyczny stan w HA. Wynik PRZERWANO po restarcie wymaga ręcznego sprawdzenia.
+
+## Tryb awaryjny
+
+Niezależny proces w tym samym kontenerze obserwuje pętlę aplikacji, wznawia ją po awarii i wstrzymuje po trzech szybkich awariach. Limit ciszy wynosi 5 minut, podczas sesji 4 godziny. Utworzenie pliku STOP w katalogu aplikacji zatrzymuje proces roboczy. Aby wznowić, usuń plik i zrestartuj aplikację. Przerwanie nie cofa skutków, może przerwać trwający transfer i nie zatrzyma operacji przekazanych do Supervisora. Jeśli aplikacja jest zatrzymana, ręcznie przywróć automatyzacje wyłączone w trybie serwisowym. Awaria całego HA wymaga użycia kopii poza urządzeniem.
+
+## Zakres weryfikacji
+
+Przed użyciem funkcji administracyjnych potwierdź połączenie z arkuszem, dostęp właściciela do panelu i zapis kopii na Dysku. Sprawdź stan po restarcie. Rzeczywiste odtworzenie sprawdź na zapasowej instalacji. Operacje poza mostkiem nie uruchamiają kopii mostka. Router i multimedia pozostają poza zakresem. Poświadczenia, MFA, część operacji HACS, złożone formularze i odtwarzanie pozostają w interfejsach HA. Zatwierdzanie administracji odbywa się poza arkuszem.
 
 ## Archiwalny protokół 1.2.1
 

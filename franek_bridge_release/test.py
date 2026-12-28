@@ -37,8 +37,10 @@ def ha(path, data=None, missing=False, raw=False, params=None):
     if missing and r.status_code == 404:
         return None
     r.raise_for_status()
-    need(r.status_code in (200, 201))
-    return r.text if raw else r.json()
+    need(r.status_code in (200, 201, 204))
+    if raw:
+        return r.text
+    return r.json() if r.content else {}
 
 def put(parts):
     r = g.post(G + ':batchUpdate', json={'valueInputOption': 'RAW', 'data': [{'range': k, 'values': v} for k, v in parts.items()]}, timeout=15)
@@ -134,8 +136,7 @@ def table(s, stamp):
         a = x['attributes']
         d = e.split('.')[0]
         rows.append([d, str(a.get('friendly_name', ''))[:150], e, x['state'][:90], x['state'] if d == 'sensor' else a.get('current_temperature', ''), a.get('temperature', ''), stamp])
-    need(1 < len(rows) <= 3000)
-    return rows
+    return rows[:3000]
 
 def pad(rows, n, w):
     return rows[:n] + [[''] * w for _ in range(max(0, n - len(rows)))]
@@ -167,7 +168,7 @@ def build(kind, key, p, s):
     name = 'FB ' + key[3:].replace('_', ' ')
     need(isinstance(p, dict) and set(p) <= {'lights', 'at', 'motion', 'minutes'})
     ls = p['lights']
-    need(isinstance(ls, dict) and 1 <= len(ls) <= 5)
+    need(isinstance(ls, dict) and 1 <= len(ls) <= 200)
     seq = [action(e, v) for e, v in ls.items()]
     if kind == 'scene':
         need(len(p) == 1)
@@ -264,6 +265,9 @@ def config(cmd, payload, s):
     return 'ZAPIS HA ' + key
 
 def execute(e, v, s):
+    if e == 'access' and v == 'list':
+        return json.dumps({k: profile.get(k,[]) for k in
+                           ('lights','climate','automation','switches','covers')})
     if e == 'diagnostics' and v == 'check':
         return 'HA OK, ' + str(len(s)) + ' encji; ' + str(sum((i in s for i in L + C))) + '/' + str(len(L + C)) + '; ' + VERSION
     if e == 'simulate' or e == 'batch':
@@ -278,6 +282,9 @@ def execute(e, v, s):
         return admin.registry.summary()
     if e == 'apps' and v == 'list':
         return controls.inventory(h)
+    if e == 'notify' and v == 'dismiss':
+        ha('services/persistent_notification/dismiss',dict(notification_id='franek_test'))
+        return 'ZLECONO'
     if e == 'notify' and v == 'test':
         ha('services/persistent_notification/create', dict(title='Franek Bridge', message='Test powiadomienia', notification_id='franek_test'))
         return 'ZLECONO'
@@ -293,7 +300,7 @@ def execute(e, v, s):
     if e == 'logs' and v == 'summary':
         put({'Raport!A1:E50': pad(diagnostic(), 50, 5)})
         return 'LOGI OK'
-    if e in ('inspect','trace','repositories','logs','integrations','hacs'):
+    if e in ('dashboard','inspect','trace','repositories','logs','integrations','hacs'):
         return admin.management.report(e, v, sys.modules[__name__])
     if e == 'history':
         put({'Raport!A53:C152': pad(history(v), 100, 3)})
@@ -360,12 +367,13 @@ def run():
             if fresh(a, key, end):
                 old, e, v = a
                 key, end = nonce()
-                last = ['NIEPOTWIERDZONE', old, e[:100], v[:100]]
+                last = ['NIEPOTWIERDZONE', old, e[:100], v[:100] if e in L + C + A else '']
                 try:
                     last[0] = execute(e, v, s)
                 except Exception as ex:
                     last[0] = 'BLAD ' + err(ex)
-                events = ([[now(), e[:100], last[0]]] + events)[:40]
+                last[0] = last[0][:40000] if len(last[0]) <= 40000 else 'WYNIK ZA DŁUGI'
+                events = ([[now(), e[:100], last[0][:200]]] + events)[:40]
                 save(audit, events)
                 next_sync = 0
                 s = snapshot()
@@ -377,8 +385,17 @@ def run():
                 parts['Raport!A203:D203'] = [[job['ticket'], job['stage'], job['done'], job.get('backup', '')]]
             sync = time.monotonic() >= next_sync
             if sync:
+                parts['Sterowanie!D5:F10'] = [
+                    ['Franek Bridge', VERSION, 'UTC'],
+                    ['Stan połączenia', 'diagnostics', 'check'],
+                    ['Dozwolone encje', 'access', 'list'],
+                    ['Oświetlenie', 'light.…', 'on / off'],
+                    ['Ogrzewanie', 'climate.…', '16–24 °C'],
+                    ['Potwierdzenie', 'D4 = wysłany kod', 'C4 = wynik']]
                 rows = table(s, stamp)
-                parts['Encje!A1:G3000'] = pad(rows, size, 7) if size >= len(rows) else rows
+                if len(rows) > size:
+                    size = len(rows)
+                parts['Encje!A1:G' + str(size)] = pad(rows, size, 7)
                 parts['Raport!A155:C195'] = pad([['UTC', 'Cel', 'Wynik']] + events, 41, 3)
                 parts['Raport!A209:E210'] = [['Start', 'Wersja', 'Poprzednia', 'Cel', 'Zlecono'], [result, VERSION, update.get('previous', ''), update.get('target', ''), update.get('requested', '')]]
                 updates = update_rows(s)
@@ -417,5 +434,13 @@ if __name__ == '__main__':
             state['stage'] = 'PRZERWANO - SPRAWDŹ STAN HA'
             save(job, state)
     import panel
+    import chat_access
+    try:
+        snippet = admin.CONFIG / 'czaty.txt'
+        if not snippet.exists():
+            with snippet.open('x',encoding='utf-8-sig') as dst:
+                dst.write(chat_access.instructions(profile['sheet']))
+    except OSError:
+        print('Instrukcja czatów dostępna w panelu')
     panel.start(profile, save)
     run()

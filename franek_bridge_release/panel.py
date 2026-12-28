@@ -41,7 +41,7 @@ def decide(user, sig, decision, save):
         return True
 
 
-def page(user):
+def page(user, profile=None):
     content = """<!doctype html><html lang="pl"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Franek Bridge</title><style>body{font:17px/1.5 system-ui;max-width:680px;margin:auto;
@@ -62,6 +62,16 @@ def page(user):
     path = admin.DATA / 'progress.json'
     if path.exists():
         content += '<h2>Ostatnia sesja</h2><pre>' + escape(json.dumps(json.loads(path.read_text()), indent=2, ensure_ascii=False)) + '</pre>'
+    if profile:
+        import chat_access
+        ready = (admin.CONFIG / 'vault.json').is_file()
+        content += '<h2>Kopie Google Drive</h2><p>' + (
+            'Plik autoryzacji jest obecny. Sprawdź wynik ostatniej kopii.' if ready else
+            'Brak pliku vault.json. Zmiany administracyjne są zablokowane.') + '</p>'
+        content += ('<details><summary>Obsługa w innych czatach</summary>'
+                    '<p>Skopiuj poniższy tekst do instrukcji niestandardowych w ChatGPT. '
+                    'Wymaga dostępu do edycji Arkuszy Google w danej rozmowie. Zachowaj tekst prywatnie.</p><pre>'
+                    + escape(chat_access.instructions(profile['sheet'])) + '</pre></details>')
     return content + '<p><a href="./">Odśwież</a></p></html>'
 
 
@@ -91,7 +101,7 @@ class Review(BaseHTTPRequestHandler):
                     raise ValueError()
             except (TypeError, ValueError, KeyError):
                 return self.send_error(409)
-        data = page(user).encode()
+        data = page(user, self.server.profile).encode()
         self.send_response(200)
         self.send_header('Cache-Control', 'no-store')
         self.send_header('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'")
@@ -103,7 +113,23 @@ class Review(BaseHTTPRequestHandler):
 
 def start(profile, save):
     server = ThreadingHTTPServer(('0.0.0.0', 8099), Review)
+    server.profile = profile
     server.owner = profile.get('owner_id')
+    if not server.owner:
+        def resolve_owner():
+            import registry
+            for _ in range(10):
+                try:
+                    owners = [x['id'] for x in registry.command('config/auth/list')
+                              if x.get('is_owner') and x.get('is_active') and not x.get('system_generated')]
+                    if len(owners) == 1 and owners[0]:
+                        server.owner = owners[0]
+                        return
+                except Exception:
+                    pass
+                time.sleep(15)
+            print('Panel wymaga owner_id w profile.json')
+        Thread(target=resolve_owner,daemon=True).start()
     server.save = save
     Thread(target=server.serve_forever, daemon=True).start()
     return server

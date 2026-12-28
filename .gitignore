@@ -5,3 +5,6 @@
 *.zip
 *.ps1
 checksums.txt
+czaty.txt
+STOP
+.venv/
