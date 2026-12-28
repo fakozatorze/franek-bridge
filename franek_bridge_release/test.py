@@ -3,14 +3,21 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter
 L, C, A, G = ([], [], [], '')
-VERSION = '1.2.1'
+import controls, admin, sys
+VERSION = '2.0.0'
+profile = {}
+monitor = controls.Monitor()
+
 
 def setup(p):
-    global L, C, A, G
+    global L, C, A, G, profile
     need(re.fullmatch('[a-zA-Z0-9_-]{20,100}', p['sheet']))
-    for name, d, n in [('lights', 'light', 5), ('climate', 'climate', 3), ('automation', 'automation', 3)]:
+    for name, d in [('lights', 'light'), ('climate', 'climate'), ('automation', 'automation')]:
         items = p[name]
-        need(len(items) == n and len(set(items)) == n and all((re.fullmatch(d + '[.][a-z0-9_]+', e) for e in items)))
+        need(1 <= len(items) <= 200 and len(set(items)) == len(items) and all((re.fullmatch(d + '[.][a-z0-9_]+', e) for e in items)))
+    for field, domain in [('switches', 'switch'), ('covers', 'cover'), ('watch', '[a-z_]+')]:
+        need(all(re.fullmatch(domain + '[.][a-z0-9_]+', e) for e in p.get(field, [])))
+    profile = p
     L, C, A = (p['lights'], p['climate'], p['automation'])
     G = 'https://sheets.googleapis.com/v4/spreadsheets/' + p['sheet'] + '/values'
 B = 'http://supervisor/core/api/'
@@ -119,7 +126,7 @@ def keep(x):
     if x['entity_id'].startswith('update.'):
         return True
     d = x['entity_id'].split('.')[0]
-    return d in ('light', 'climate', 'switch', 'automation', 'script', 'scene') or (d == 'sensor' and x['attributes'].get('device_class') == 'temperature') or (d == 'binary_sensor' and x['attributes'].get('device_class') in ('motion', 'occupancy', 'connectivity'))
+    return d in ('light', 'climate', 'switch', 'cover', 'automation', 'script', 'scene') or (d == 'sensor' and x['attributes'].get('device_class') in ('temperature', 'power', 'energy')) or (d == 'binary_sensor' and x['attributes'].get('device_class') in ('motion', 'occupancy', 'connectivity'))
 
 def table(s, stamp):
     rows = [['Typ', 'Nazwa', 'Entity ID', 'Stan', 'Temperatura aktualna', 'Nastawa', 'Odczyt UTC']]
@@ -205,6 +212,25 @@ def config(cmd, payload, s):
         goal = 'on' if op == 'enable' else 'off'
         ha('services/automation/turn_' + goal, {'entity_id': ids[0]})
         return 'OK' if ha('states/' + ids[0])['state'] == goal else 'NIEPOTWIERDZONE'
+    if op == 'delete':
+        need(prior and live and live == prior['live'] and payload == 'confirm')
+        save(file.with_suffix('.deleted'), prior)
+        response = h.delete(B + path, timeout=30, allow_redirects=False)
+        response.raise_for_status()
+        need(ha(path, missing=True) is None)
+        file.unlink()
+        return 'USUNIĘTO ' + key
+    if op in ('stop', 'trigger'):
+        need(prior and live and live == prior['live'] and payload == 'confirm')
+        if op == 'stop':
+            need(kind == 'script' and 'script.' + key in s)
+            ha('services/script/turn_off', {'entity_id': 'script.' + key})
+        else:
+            need(kind == 'automation')
+            ids = [e for e in s if e.startswith('automation.') and s[e]['attributes'].get('id') == key]
+            need(len(ids) == 1)
+            ha('services/automation/trigger', {'entity_id': ids[0], 'skip_condition': False})
+        return 'ZLECONO'
     if op == 'run':
         need(kind in ('script', 'scene') and prior and (live == prior['live']) and (live is not None))
         entity = kind + '.' + key
@@ -236,9 +262,31 @@ def config(cmd, payload, s):
 
 def execute(e, v, s):
     if e == 'diagnostics' and v == 'check':
-        return 'HA OK, ' + str(len(s)) + ' encji; ' + str(sum((i in s for i in L + C))) + '/8; ' + VERSION
-    if e == 'bridge_update':
-        return upgrade(v, s)
+        return 'HA OK, ' + str(len(s)) + ' encji; ' + str(sum((i in s for i in L + C))) + '/' + str(len(L + C)) + '; ' + VERSION
+    if e == 'simulate' or e == 'batch':
+        return controls.batch(v, s, profile, ha, e == 'simulate')
+    if e == 'report' and v == 'technical':
+        return controls.report(s, profile)
+    if e == 'energy' and v == 'cost':
+        return controls.energy(s, profile)
+    if e == 'system' and v == 'stats':
+        return controls.system(h)
+    if e == 'registry' and v == 'summary':
+        return admin.registry.summary()
+    if e == 'apps' and v == 'list':
+        return controls.inventory(h)
+    if e == 'notify' and v == 'test':
+        ha('services/persistent_notification/create', dict(title='Franek Bridge', message='Test powiadomienia', notification_id='franek_test'))
+        return 'ZLECONO'
+    if e == 'resume' and v == 'confirm':
+        return controls.resume(ha, True)
+    if e == 'session':
+        return admin.propose(json.loads(v), save)
+    if e.split(':')[0] in admin.MUTATIONS or e in ('bridge_update', 'backup', 'maintenance'):
+        return admin.propose([[e, v]], save)
+    if e in profile.get('switches', []) + profile.get('covers', []) or (e in L and v.startswith('{')):
+        return controls.batch(json.dumps([[e, json.loads(v) if v.startswith('{') else v]]), s, profile, ha)
+
     if e == 'logs' and v == 'summary':
         put({'Raport!A1:E50': pad(diagnostic(), 50, 5)})
         return 'LOGI OK'
@@ -246,6 +294,7 @@ def execute(e, v, s):
         put({'Raport!A53:C152': pad(history(v), 100, 3)})
         return 'HISTORIA OK'
     if ':' in e:
+        need(e.split(':')[0] in ('check','preview'))
         return config(e, v, s)
     need(e in s and s[e]['state'] not in ('unknown', 'unavailable'))
     if e in C:
@@ -286,10 +335,21 @@ def run():
     result = 'START' if not update else 'ZAINSTALOWANO' if update.get('target') == VERSION else 'SPRAWDZ AKTUALIZACJE'
     while True:
         try:
+            try:
+                controls.resume(ha)
+                admin.process(sys.modules[__name__])
+            except Exception as exc:
+                print('SERWIS', err(exc))
+            if time.monotonic() >= end:
+                key, end = nonce()
+            s = snapshot()
+            try:
+                monitor.tick(s, profile, ha)
+            except Exception as exc:
+                print('MONITOR', err(exc))
             if time.monotonic() >= end:
                 key, end = nonce()
             a = read()
-            s = snapshot()
             if fresh(a, key, end):
                 old, e, v = a
                 key, end = nonce()
@@ -303,7 +363,11 @@ def run():
                 next_sync = 0
                 s = snapshot()
             stamp = now()
-            parts = {'Sterowanie!A4:F10': [[key, stamp] + last, ['Encja', 'Stan HA']] + [[e, s.get(e, {}).get('state', 'brak')] for e in L]}
+            parts = {'Sterowanie!A4:F10': [[key, stamp] + last, ['Encja', 'Stan HA']] + [[e, s.get(e, {}).get('state', 'brak')] for e in L[:5]]}
+            progress = admin.DATA / 'progress.json'
+            if progress.exists():
+                job = json.loads(progress.read_text())
+                parts['Raport!A203:D203'] = [[job['ticket'], job['stage'], job['done'], job.get('backup', '')]]
             sync = time.monotonic() >= next_sync
             if sync:
                 rows = table(s, stamp)
