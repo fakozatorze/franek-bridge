@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 394">
+<defs><clipPath id="frame"><rect width="540" height="394" rx="28"/></clipPath>
+<g id="tree"><path d="M0 0v-87" stroke="#154c40" stroke-width="4"/><path d="M0-110l-15 42h7l-15 32h10l-14 20h54L13-36h10L8-68h7z" fill="#226455"/></g>
+<g id="arch" fill="#f3d9a5"><path d="M0 0h83v65H74V49a33 33 0 0 0-66 0v16H0z"/></g></defs>
+<g clip-path="url(#frame)"><rect width="540" height="394" fill="#dbe9df"/><circle cx="302" cy="147" r="69" fill="#ffb675"/>
+<path d="M-20 174Q38 91 122 163T319 174Q413 76 560 166V350H-20Z" fill="#a3c6b3"/>
+<path d="M-20 183Q65 114 222 208T560 162V380H-20Z" fill="#619c87"/>
+<path d="M0 194Q124 158 252 245Q399 138 540 200V394H0Z" fill="#287569"/>
+<path d="M0 262H540V394H0Z" fill="#81bcb0"/>
+<path d="M0 281h540M138 302h97m20 0h180m-215 24h89m12 0h76m-234 24h91m63 0h119m-185 20h119" stroke="#c3e3d1" stroke-width="3" stroke-linecap="round"/>
+<g transform="translate(88 212)"><use href="#arch"/><use href="#arch" x="82"/><use href="#arch" x="164"/><use href="#arch" x="246"/><use href="#arch" x="328"/></g>
+<path d="M80 212h420" stroke="#153f39" stroke-width="8"/>
+<path d="M0 183Q92 204 158 199L196 301Q107 290 0 330M540 172L433 195L380 295Q487 281 540 309" fill="#174e45"/>
+<use href="#tree" transform="translate(28 212) scale(1.05)"/><use href="#tree" transform="translate(174 212) scale(.64)"/><use href="#tree" transform="translate(470 220) scale(.82)"/><use href="#tree" transform="translate(514 221) scale(1.27)"/>
+<path d="M55 203v-65l48-42 48 42v65z" fill="#fff3d4"/><path d="M112 203v-65l-10-44 48 43v66" fill="#e7c696"/><path d="M43 141l59-52 60 52" fill="none" stroke="#164638" stroke-width="11" stroke-linejoin="round"/><rect x="69" y="156" width="27" height="27" fill="#ed854f"/><path d="M82 156v27m-13-14h27" stroke="#fff3d4" stroke-width="3"/><path d="M121 203v-43h18v43" fill="#225f52"/>
+<path d="M112 167Q258 29 412 91" stroke="#155549" stroke-width="3.5" stroke-dasharray="3 10" stroke-linecap="round" fill="none"/>
+<path d="M376 121a29 29 0 1 1 8-57 43 43 0 0 1 83 11 23 23 0 1 1 6 46z" fill="#fff9ed" stroke="#154c40" stroke-width="4"/>
+<path d="M422 104V65m-15 15 15-15 15 15" fill="none" stroke="#cb5e31" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M0 283Q147 307 198 394H0M540 273Q392 304 345 394H540" fill="#103f39"/>
+<path d="M0 322Q82 321 145 394H0M540 334Q468 308 393 394H540" fill="#226455"/>
+</g></svg>
