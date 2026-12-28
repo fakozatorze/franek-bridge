@@ -400,4 +400,6 @@ if __name__ == '__main__':
     h.trust_env = False
     h.headers['Authorization'] = 'Bearer ' + os.environ['SUPERVISOR_TOKEN']
     g = AuthorizedSession(Credentials.from_service_account_file('/config/google.json', scopes=['https://www.googleapis.com/auth/spreadsheets']))
+    import panel
+    panel.start(profile, save)
     run()

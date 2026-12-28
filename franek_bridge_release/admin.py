@@ -5,6 +5,8 @@ import secrets
 import time
 from pathlib import Path
 import yaml
+import threading
+lock = threading.RLock()
 import registry
 from vault import backup, supervisor, require
 
@@ -15,6 +17,10 @@ MUTATIONS = {'create', 'edit', 'undo', 'delete', 'enable', 'disable', 'run', 'st
 
 
 def propose(ops, save):
+    with lock:
+        return _propose(ops, save)
+
+def _propose(ops, save):
     require(not (CONFIG / 'approved.json').exists())
     require(type(ops) is list and 1 <= len(ops) <= 20)
     for op in ops:
@@ -115,16 +121,17 @@ def perform(e, v, core):
 
 
 def process(core):
-    approve = CONFIG / 'approved.json'
-    if not approve.exists():
-        return
-    proposal = DATA / 'proposal.json'
-    claimed = CONFIG / 'processing.json'
-    approve.replace(claimed)
-    req = json.loads(claimed.read_text())
-    claimed.unlink()
-    require(req == json.loads(proposal.read_text()) and time.time() <= req['expires'])
-    proposal.unlink()
+    with lock:
+        approve = CONFIG / 'approved.json'
+        if not approve.exists():
+            return
+        proposal = DATA / 'proposal.json'
+        claimed = CONFIG / 'processing.json'
+        approve.replace(claimed)
+        req = json.loads(claimed.read_text())
+        claimed.unlink()
+        require(req == json.loads(proposal.read_text()) and time.time() <= req['expires'])
+        proposal.unlink()
     status = DATA / 'progress.json'
     state = dict(ticket=req['ticket'], stage='KOPIA', done=0)
     core.save(status, state)
