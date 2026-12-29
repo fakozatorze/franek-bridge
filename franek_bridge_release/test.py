@@ -4,7 +4,11 @@ from datetime import datetime, timezone, timedelta
 from collections import Counter
 L, C, A, G = ([], [], [], '')
 import controls, admin, sys
-VERSION = '2.0.0'
+VERSION = '2.0.1'
+import channel, jobs
+owner = ''
+worker = None
+expand = False
 profile = {}
 monitor = controls.Monitor()
 
@@ -33,7 +37,7 @@ def err(e):
     return type(e).__name__ + ' ' + str(getattr(getattr(e, 'response', None), 'status_code', ''))
 
 def ha(path, data=None, missing=False, raw=False, params=None):
-    r = h.request('GET' if data is None else 'POST', B + path, json=data, params=params, timeout=15, allow_redirects=False)
+    r = h.request('GET' if data is None else 'POST', B + path, json=data, params=params, timeout=(10, 180 if path=='services/update/install' else 30), allow_redirects=False)
     if missing and r.status_code == 404:
         return None
     r.raise_for_status()
@@ -85,7 +89,7 @@ def upgrade(v, s):
     return 'ZLECONO - SPRAWDZ WERSJE'
 
 def compile_steps(p, s, kind, key):
-    need(kind in ('automation', 'script') and isinstance(p, dict) and (set(p) <= {'steps', 'at', 'motion', 'sun', 'days', 'dark'}))
+    need(kind in ('automation', 'script') and isinstance(p, dict) and (set(p) <= {'steps', 'at', 'motion', 'sun', 'days', 'dark','offset','mode','motion_seconds'}))
     need(re.fullmatch('fb_[a-z][a-z0-9_]{0,35}', key))
     steps = p['steps']
     need(type(steps) == list and 1 <= len(steps) <= 15)
@@ -102,6 +106,10 @@ def compile_steps(p, s, kind, key):
         elif e in C:
             need(type(v) in (float, int) and math.isfinite(v) and (16 <= v <= 24))
             seq.append({'action': 'climate.set_temperature', 'target': {'entity_id': e}, 'data': {'temperature': v}})
+        elif e in profile.get('switches',[])+profile.get('covers',[]) or (e in L and isinstance(v,dict)):
+            path,data = controls.plan(e,v,s,profile)
+            data.pop('entity_id')
+            seq.append(dict(action=path.replace('/','.'),target=dict(entity_id=e),data=data))
         else:
             seq.append(action(e, v))
     name = 'FB ' + key[3:].replace('_', ' ')
@@ -113,7 +121,23 @@ def compile_steps(p, s, kind, key):
         need(p['sun'] in ('sunrise', 'sunset'))
         trig = {'trigger': 'sun', 'event': p['sun']}
     else:
-        trig = build(kind, key, {'lights': {L[0]: 'on'}, **{k: p[k] for k in ('at', 'motion') if k in p}}, s)['triggers'][0]
+        if 'at' in p:
+            need(re.fullmatch('(?:[01][0-9]|2[0-3]):[0-5][0-9]',p['at']))
+            trig = dict(trigger='time',at=p['at']+':00')
+        else:
+            e=p['motion']
+            need(e in s and e.startswith('binary_sensor.') and s[e]['attributes'].get('device_class') in ('motion','occupancy'))
+            trig={'trigger':'state','entity_id':e,'from':'off','to':'on'}
+    if 'offset' in p:
+        offset = p['offset']
+        need('sun' in p and type(offset)==int and -720<=offset<=720)
+        trig['offset'] = offset*60
+    if 'motion_seconds' in p:
+        n = p['motion_seconds']
+        need('motion' in p and type(n)==int and 1<=n<=3600)
+        trig['for'] = {'seconds':n}
+    mode = p.get('mode','restart')
+    need(mode in ('single','restart','queued','parallel'))
     cond = []
     if 'days' in p:
         days = p['days']
@@ -122,7 +146,7 @@ def compile_steps(p, s, kind, key):
     if 'dark' in p:
         need(p['dark'] is True)
         cond.append({'condition': 'state', 'entity_id': 'sun.sun', 'state': 'below_horizon'})
-    return dict(alias=name, mode='restart', triggers=[trig], conditions=cond, actions=seq)
+    return dict(alias=name, mode=mode, triggers=[trig], conditions=cond, actions=seq)
 
 def keep(x):
     if x['entity_id'].startswith('update.'):
@@ -265,6 +289,21 @@ def config(cmd, payload, s):
     return 'ZAPIS HA ' + key
 
 def execute(e, v, s):
+    if e == 'jobs' and worker:
+        return worker.status(v)
+    if e == 'store':
+        return admin.catalog(h,v)
+    if e == 'yaml':
+        return admin.file_info(v)
+    if worker:
+        if e == 'session' or e.partition(':')[0] in ('begin','apply','end','resume_work'):
+            return worker.submit(e,v)
+        if e.partition(':')[0] in admin.MUTATIONS | admin.management.OPS | {
+                'bridge_update','maintenance','update','app','file','patch_yaml','restore_file','registry','reload','restart_core'}:
+            return worker.submit('session',json.dumps([[e,v]]))
+        need(e!='backup')
+        if worker.busy and (e in ('resume','batch') or e in A):
+            return 'ZAJĘTY - trwa sesja administracyjna'
     if e == 'access' and v == 'list':
         return json.dumps({k: profile.get(k,[]) for k in
                            ('lights','climate','automation','switches','covers')})
@@ -334,8 +373,17 @@ def fresh(a, key, end):
 def nonce():
     return ('fb1_' + secrets.token_hex(12), time.monotonic() + 120)
 
+def extend_devices(s):
+    for name,domain in [('lights','light'),('climate','climate'),('automation','automation'),
+                        ('covers','cover'),('switches','switch')]:
+        allowed = profile.setdefault(name,[])
+        allowed[:] = sorted(e for e in s if e.startswith(domain+'.')
+                           and e not in profile.get('excluded_entities',[]))
+
 def run():
-    key, end = nonce()
+    started = now()
+    key, end = ('AUTO',float('inf')) if owner else nonce()
+    module = sys.modules[__name__]
     last = ['GOTOWY', '', '', '']
     next_sync = 0
     size = 3000
@@ -345,13 +393,16 @@ def run():
     pending = Path('/data/pending.json')
     update = json.loads(pending.read_text()) if pending.exists() else {}
     result = 'START' if not update else 'ZAINSTALOWANO' if update.get('target') == VERSION else 'SPRAWDZ AKTUALIZACJE'
+    failures = 0
     while True:
         try:
             if __name__ == '__main__':
                 (admin.DATA / 'alive').touch()
             try:
-                controls.resume(ha)
-                admin.process(sys.modules[__name__])
+                if not worker or not worker.busy:
+                    controls.resume(ha)
+                if not owner:
+                    admin.process(module)
             except Exception as exc:
                 print('SERWIS', err(exc))
             if time.monotonic() >= end:
@@ -364,9 +415,21 @@ def run():
             if time.monotonic() >= end:
                 key, end = nonce()
             a = read()
-            if fresh(a, key, end):
+            accepted = False
+            if owner:
+                if expand:
+                    extend_devices(s)
+                if (len(a)==3 and all(isinstance(z,str) and 0<len(z)<=40000 for z in a)
+                        and len(a[0])==25 and len(a[1])<=160 and a[0]>=started and a[0]!=last[1]):
+                    try:
+                        accepted = channel.claim(module,a,started)
+                    except Exception as exc:
+                        last = ['ODMOWA - sprawdź właściciela, dostęp i czas UTC '+err(exc), a[0], '', '']
+            elif fresh(a,key,end):
+                accepted = True
+                key,end = nonce()
+            if accepted:
                 old, e, v = a
-                key, end = nonce()
                 last = ['NIEPOTWIERDZONE', old, e[:100], v[:100] if e in L + C + A else '']
                 try:
                     last[0] = execute(e, v, s)
@@ -375,14 +438,20 @@ def run():
                 last[0] = last[0][:40000] if len(last[0]) <= 40000 else 'WYNIK ZA DŁUGI'
                 events = ([[now(), e[:100], last[0][:200]]] + events)[:40]
                 save(audit, events)
-                next_sync = 0
+                if not owner or (e not in ('jobs','store','diagnostics','access','report') and
+                                 not last[0].startswith('W KOLEJCE')):
+                    next_sync = 0
                 s = snapshot()
             stamp = now()
             parts = {'Sterowanie!A4:F10': [[key, stamp] + last, ['Encja', 'Stan HA']] + [[e, s.get(e, {}).get('state', 'brak')] for e in L[:5]]}
             progress = admin.DATA / 'progress.json'
+            job = {}
             if progress.exists():
                 job = json.loads(progress.read_text())
                 parts['Raport!A203:D203'] = [[job['ticket'], job['stage'], job['done'], job.get('backup', '')]]
+            if worker:
+                parts['Raport!A204:D204'] = [[worker.work.get('group',''), worker.queue.qsize(),
+                                              job.get('after',''), 'AUTO']]
             sync = time.monotonic() >= next_sync
             if sync:
                 parts['Sterowanie!D5:F10'] = [
@@ -392,6 +461,8 @@ def run():
                     ['Oświetlenie', 'light.…', 'on / off'],
                     ['Ogrzewanie', 'climate.…', '16–24 °C'],
                     ['Potwierdzenie', 'D4 = wysłany kod', 'C4 = wynik']]
+                if owner:
+                    parts['Sterowanie!D5:F10'][-1] = ['AUTO', 'A2 = czas z B4', 'D4 = czas z A2']
                 rows = table(s, stamp)
                 if len(rows) > size:
                     size = len(rows)
@@ -411,10 +482,14 @@ def run():
                     print('Synchronizacja OK', len(rows) - 1)
                 size = len(rows)
                 next_sync = time.monotonic() + 60
+            failures = 0
             time.sleep(10)
         except Exception as ex:
+            failures += 1
             print('BLAD', err(ex))
-            time.sleep(20)
+            if worker and failures==3:
+                worker.alert('Trzy błędy synchronizacji '+err(ex))
+            time.sleep(min(60,5*2**min(4,failures)))
 if __name__ == '__main__':
     setup(json.loads(Path('/config/profile.json').read_text(encoding='utf-8-sig')))
     import requests
@@ -423,23 +498,37 @@ if __name__ == '__main__':
     h = requests.Session()
     h.trust_env = False
     h.headers['Authorization'] = 'Bearer ' + os.environ['SUPERVISOR_TOKEN']
-    g = AuthorizedSession(Credentials.from_service_account_file('/config/google.json', scopes=['https://www.googleapis.com/auth/spreadsheets']))
+    options = admin.DATA/'options.json'
+    opts = json.loads(options.read_text()) if options.exists() else {}
+    owner = (opts.get('automatic_owner') or '').strip().lower()
+    scopes = ['https://www.googleapis.com/auth/spreadsheets']
+    if owner:
+        need(re.fullmatch(r'[^@\s]+@[^@\s]+[.][^@\s]+',owner))
+        scopes.append('https://www.googleapis.com/auth/drive.metadata.readonly')
+        expand = opts.get('all_supported_devices') is True
+    creds = Credentials.from_service_account_file('/config/google.json',scopes=scopes)
+    service = creds.service_account_email.lower()
+    g = AuthorizedSession(creds)
     # Never replay an approval across a crash, restore or upgrade.
     for path in [admin.CONFIG/'approved.json', admin.DATA/'proposal.json']:
         path.unlink(missing_ok=True)
     job = admin.DATA/'progress.json'
     if job.exists():
         state = json.loads(job.read_text())
-        if state['stage'] in ('KOPIA','REALIZACJA'):
+        if state['stage'].startswith(('KOPIA','REALIZACJA','OPERACJA','KONTROLA')):
             state['stage'] = 'PRZERWANO - SPRAWDŹ STAN HA'
             save(job, state)
+    if owner:
+        worker = jobs.Worker(sys.modules[__name__])
+        worker.start()
+        profile['_automatic'] = True
     import panel
     import chat_access
     try:
-        snippet = admin.CONFIG / 'czaty.txt'
+        snippet = admin.CONFIG / ('czaty-auto.txt' if owner else 'czaty.txt')
         if not snippet.exists():
             with snippet.open('x',encoding='utf-8-sig') as dst:
-                dst.write(chat_access.instructions(profile['sheet']))
+                dst.write(chat_access.instructions(profile['sheet'],bool(owner)))
     except OSError:
         print('Instrukcja czatów dostępna w panelu')
     panel.start(profile, save)

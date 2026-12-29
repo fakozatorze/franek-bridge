@@ -78,9 +78,9 @@ class Boot(unittest.TestCase):
             self.assertFalse((config/'approved.json').exists())
             self.assertFalse((data/'proposal.json').exists())
             self.assertTrue((config/'czaty.txt').exists())
-            self.assertEqual(writes[0]['Raport!A198:B202'][0][1],'2.0.0')
+            self.assertEqual(writes[0]['Raport!A198:B202'][0][1],'2.0.1')
             self.assertIn('PRZERWANO',writes[0]['Raport!A203:D203'][0][1])
-            self.assertEqual(writes[0]['Sterowanie!D5:F10'][0][1],'2.0.0')
+            self.assertEqual(writes[0]['Sterowanie!D5:F10'][0][1],'2.0.1')
             # A direct client cannot become the Ingress proxy by setting headers.
             url='http://127.0.0.1:'+str(servers[0].server_port)+'/'
             opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))

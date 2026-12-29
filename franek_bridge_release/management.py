@@ -121,9 +121,17 @@ def perform(e,v,core,folder):
         if v == 'reload':
             core.ha('services/homeassistant/reload_config_entry', dict(entry_id=target))
         else:
-            require(v=='remove' and target in core.profile.get('removable_entries',[]))
+            require(v=='remove')
+            if target not in core.profile.get('removable_entries',[]):
+                require(getattr(core,'owner','') and core.profile.get('allow_failed_entries') is True)
+                entries = registry.command('config_entries/get')
+                match = [x for x in entries if x['entry_id']==target]
+                require(len(match)==1 and match[0]['state'] in ('setup_error','migration_error','setup_retry')
+                        and match[0]['domain'] in core.profile.get('integrations',[]))
             r = core.h.delete(core.B+'config/config_entries/entry/'+target,timeout=45,allow_redirects=False)
             require(200 <= r.status_code < 300)
+            require(all(x['entry_id']!=target for x in registry.command('config_entries/get')))
+            return 'USUNIĘTO WPIS'
     elif op == 'setup':
         require(re.fullmatch(SLUG,target) and target in core.profile.get('integrations',[]))
         fields = json.loads(v)
@@ -147,7 +155,16 @@ def perform(e,v,core,folder):
         supervisor(core.h,base+'/options/validate',data)
         supervisor(core.h,base+'/options',data)
         actual = supervisor(core.h,base+'/info')['options']
-        require(all(actual[k]==x for k,x in p.items()))
+        if not all(actual.get(k)==x for k,x in p.items()):
+            # Roll back only touched fields, and only on a stable read.
+            require(supervisor(core.h,base+'/info')['options']==actual)
+            require(all(actual.get(k)==x for k,x in old.items() if k not in p)
+                    and set(actual)<=set(old)|set(p))
+            supervisor(core.h,base+'/options/validate',{'options':old})
+            supervisor(core.h,base+'/options',{'options':old})
+            require(supervisor(core.h,base+'/info')['options']==old)
+            return 'NIEPOTWIERDZONE - COFNIĘTO OPCJE'
+        return 'ZWERYFIKOWANO'
     elif op == 'dashboard_undo':
         require(re.fullmatch('fb-[a-z0-9-]+',target) and v=='confirm')
         record = json.loads((folder/(target+'.json')).read_text())

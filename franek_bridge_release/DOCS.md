@@ -1,4 +1,11 @@
-# Franek Bridge 2.0.0
+# Franek Bridge 2.0.1
+
+[Konfiguracja AUTO, aktualizacja z 2.0.0 i sesje z dwiema kopiami](https://github.com/fakozatorze/franek-bridge/blob/main/AUTO.md)
+
+Tryb AUTO włącza się przez automatic_owner w konfiguracji aplikacji. Puste pole zachowuje działanie 2.0.0. Po włączeniu AUTO użyj nowych instrukcji czatu. Ustawienia prywatne pozostają lokalne.
+
+## Dokumentacja trybu zgodności 2.0.0
+
 
 Przed aktualizacją z 1.2.1 wykonaj i pobierz pełną kopię HA oraz zachowaj klucz odzyskiwania poza HA. Użyj aktualizacji istniejącej aplikacji. [Pełna instrukcja instalacji](https://github.com/fakozatorze/franek-bridge/blob/main/INSTALL.md).
 

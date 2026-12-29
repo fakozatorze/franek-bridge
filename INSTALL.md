@@ -1,4 +1,11 @@
-# Franek Bridge 2.0.0 • aktualizacja z 1.2.1
+# Franek Bridge 2.0.1
+
+[Konfiguracja AUTO, aktualizacja z 2.0.0 i sesje z dwiema kopiami](AUTO.md)
+
+Tryb AUTO włącza się przez automatic_owner w konfiguracji aplikacji. Puste pole zachowuje działanie 2.0.0. Po włączeniu AUTO użyj nowych instrukcji czatu. Ustawienia prywatne pozostają lokalne.
+
+## Dokumentacja trybu zgodności 2.0.0
+
 
 Wymagany jest Home Assistant OS na amd64 z Supervisorem. Zachowaj istniejącą aplikację Franek Bridge Release, jej repozytorium i dane. Aktualizacja jest oznaczona jako wymagająca uwagi właściciela. Użyj przycisku aktualizacji w Home Assistant. Nie rozpakowuj ZIP do local_apps przy migracji. Zmieniłoby to identyfikator aplikacji i oddzieliło jej dane.
 

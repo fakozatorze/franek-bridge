@@ -1,3 +1,9 @@
+## 2.0.1
+
+- Opcjonalne sesje AUTO z prywatnego arkusza, bez zatwierdzania w panelu. Sprawdź AUTO.md przed aktywacją.
+- Dwie pełne kopie Drive na zakończoną sesję AUTO. Osobna kolejka, historia, obsługa przerw i alarmy.
+- Weryfikacja wersji po timeout, katalog i zgodność aplikacji, kontrole wpisów integracji, rozszerzenie automatyzacji i rewizje YAML.
+
 # 2.0.0
 
 - Zachowanie istniejącego profilu 1.2.1 oraz prywatna instrukcja dla kolejnych rozmów.

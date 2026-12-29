@@ -50,7 +50,9 @@ def page(user, profile=None):
     margin:4px;background:#075e61;color:white;font:inherit}button+button{background:#923426}</style>
     <h1>Franek Bridge 2.0</h1>"""
     p = current()
-    if p:
+    if profile and profile.get('_automatic'):
+        content += '<p>Automatyczne sesje • polecenia z prywatnego arkusza</p>'
+    elif p:
         content += '<h2>Wniosek ' + escape(p['ticket']) + '</h2>'
         content += '<p>Sprawdź wszystkie polecenia. Zatwierdzenie uruchamia kopię i cały pakiet. Po błędzie wcześniejsze zmiany mogą pozostać.</p>'
         content += '<pre>' + escape(json.dumps(p['ops'], indent=2, ensure_ascii=True)) + '</pre>'
@@ -71,7 +73,7 @@ def page(user, profile=None):
         content += ('<details><summary>Obsługa w innych czatach</summary>'
                     '<p>Skopiuj poniższy tekst do instrukcji niestandardowych w ChatGPT. '
                     'Wymaga dostępu do edycji Arkuszy Google w danej rozmowie. Zachowaj tekst prywatnie.</p><pre>'
-                    + escape(chat_access.instructions(profile['sheet'])) + '</pre></details>')
+                    + escape(chat_access.instructions(profile['sheet'],profile.get('_automatic',False))) + '</pre></details>')
     return content + '<p><a href="./">Odśwież</a></p></html>'
 
 
