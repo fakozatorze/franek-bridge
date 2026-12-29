@@ -10,6 +10,8 @@ import threading
 lock = threading.RLock()
 import registry
 import management
+import verify
+import main_yaml
 from vault import backup, supervisor, require
 
 CONFIG = Path('/config')
@@ -74,9 +76,13 @@ def write_file(name, content, ha, save, revision=None):
 
 
 def perform(e, v, core):
-    s = core.snapshot()
+    s = core.snapshot() if e.split(':')[0] in MUTATIONS | {'update','bridge_update','maintenance','test'} else {}
     if e.split(":")[0] in management.OPS:
         return management.perform(e,v,core,DATA)
+    if e=='registry:integration_reload':
+        payload = json.loads(v)
+        require(set(payload)=={'entry_id'})
+        return management.perform('entry:'+payload['entry_id'],'reload',core,DATA)
     if e.startswith('registry:'):
         return registry.change(e[9:], v, DATA, core.save)
     if e == 'backup':
@@ -144,11 +150,12 @@ def perform(e, v, core):
             return 'ZWERYFIKOWANO'
         else:
             require(v in ('start', 'stop', 'restart', 'uninstall'))
+            if v!='uninstall':
+                return verify.app(lambda *args: supervisor(core.h,*args),slug,v,CONFIG/'STOP')
             try:
                 supervisor(core.h, 'addons/' + slug + '/' + v, {})
             except requests.Timeout:
-                if v=='restart':
-                    return 'NIEPOTWIERDZONE'
+                pass
             return observe(lambda:installed(core.h,slug,v))
     else:
         require(e.split(':')[0] in MUTATIONS)

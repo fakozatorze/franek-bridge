@@ -1,4 +1,5 @@
-# Franek Bridge 2.0.2
+# Franek Bridge 2.0.3
+W trybie AUTO obowiązują rozszerzenia opisane w [AUTO.md](../AUTO.md), w tym nowe reguły integracji i plików głównych.
 
 [Konfiguracja AUTO, aktualizacja z 2.0.0 i sesje z dwiema kopiami](https://github.com/fakozatorze/franek-bridge/blob/main/AUTO.md)
 

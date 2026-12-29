@@ -1,4 +1,5 @@
 """Private, local backup gate. No sheet data enters the Drive request."""
+import retry_read
 import hashlib
 import json
 import re
@@ -24,8 +25,11 @@ def checked(r):
 
 
 def supervisor(client, path, body=None, method=None):
+    timeout = 3600
+    if re.fullmatch('addons/[a-z0-9_]+/(start|stop|restart|info)',path):
+        timeout = 15 if path.endswith('/info') else 90
     r = checked(client.request(method or ('GET' if body is None else 'POST'),
-                               ROOT + path, json=body, timeout=(10, 3600),
+                               ROOT + path, json=body, timeout=(10, timeout),
                                allow_redirects=False))
     result = r.json()
     require(result['result'] == 'ok')
@@ -47,7 +51,7 @@ def rotate(drive, folder, marker, latest):
                   fields=f'files({FIELDS}),nextPageToken,incompleteSearch', pageSize=100)
     items = {}
     while True:
-        page = checked(drive.get(API, params=params, timeout=30)).json()
+        page = checked(retry_read.get(drive, API, params=params, timeout=30)).json()
         require(not page.get('incompleteSearch'))
         for f in page['files']:
             if valid(f, folder, marker):
@@ -59,7 +63,7 @@ def rotate(drive, folder, marker, latest):
     require(latest in order[:3])
     for i in order[3:]:
         url = API + '/' + i
-        current = checked(drive.get(url, params={'fields': FIELDS}, timeout=30))
+        current = checked(retry_read.get(drive, url, params={'fields': FIELDS}, timeout=30))
         require(current.json() == items[i])
         checked(drive.delete(url, timeout=30, allow_redirects=False))
 
@@ -89,7 +93,7 @@ def transfer(drive, src, size, name, folder, marker):
     i = checked(r).json()['id']
     require(re.fullmatch('[a-zA-Z0-9_-]+', i))
     url = API + '/' + i
-    f = checked(drive.get(url, params={'fields': FIELDS}, timeout=30)).json()
+    f = checked(retry_read.get(drive, url, params={'fields': FIELDS}, timeout=30)).json()
     require(f['sha256Checksum'] == sha.hexdigest() and int(f['size']) == size
             and f['parents'] == [folder] and f['appProperties']['bridge'] == marker)
     props = dict(bridge=marker, verified='yes', digest=sha.hexdigest())
@@ -107,7 +111,7 @@ def backup(client):
             and re.fullmatch('[a-f0-9]{32}', marker) and len(password) >= 24)
     creds = Credentials.from_authorized_user_info(cfg['oauth'], scopes=[SCOPE])
     with AuthorizedSession(creds) as drive:
-        f = checked(drive.get(API + '/' + folder, params={'fields': FIELDS}, timeout=30)).json()
+        f = checked(retry_read.get(drive, API + '/' + folder, params={'fields': FIELDS}, timeout=30)).json()
         require(f['mimeType'] == 'application/vnd.google-apps.folder'
                 and not f['trashed'] and f['appProperties']['bridge'] == marker)
         slug = supervisor(client, 'backups/new/full',
@@ -122,7 +126,7 @@ def backup(client):
             size = int(r.headers.get('Content-Length') or local['size_bytes'])
             require(size > 0 and size == local.get('size_bytes', size))
             file_id = transfer(drive, r.raw, size, 'Franek-' + slug + '.tar', folder, marker)
-        meta = checked(drive.get(API + '/' + file_id, params={'fields': FIELDS}, timeout=30)).json()
+        meta = checked(retry_read.get(drive, API + '/' + file_id, params={'fields': FIELDS}, timeout=30)).json()
         require(valid(meta, folder, marker))
         with Path('/config/checksums.txt').open('a') as log:
             log.write(meta['sha256Checksum'] + '  Franek-' + slug + '.tar' + chr(10))

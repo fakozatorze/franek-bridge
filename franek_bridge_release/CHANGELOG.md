@@ -1,3 +1,10 @@
+## 2.0.3
+
+- Kontrola stanu aplikacji, wykonania skryptów i przeładowania integracji.
+- Kolejka z historią przerwań, postępem i kontrolą zasobów przed kopią końcową.
+- Obsługa prostych formularzy, rewizji YAML, filtrowanych logów i ponowień odczytów Google.
+- Zachowaj istniejący profil i ustawienia AUTO. Szczegóły w AUTO.md.
+
 ## 2.0.2
 
 - AUTO sprawdza listę uprawnień Drive i treść polecenia niezależnie od zapisu raportów.
