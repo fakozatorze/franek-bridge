@@ -126,23 +126,80 @@ class Auto(unittest.TestCase):
             self.assertFalse(channel.claim(core,row,row[0]))
             check.assert_called_once()
 
-    def test_sender(self):
-        permissions=[dict(type='user',role='owner',emailAddress='owner'),dict(type='user',role='writer',emailAddress='bridge')]
-        meta=dict(version='1',mimeType='application/vnd.google-apps.spreadsheet',capabilities=dict(canShare=True),
-                  lastModifyingUser=dict(emailAddress='owner'),permissions=permissions)
-        self.assertEqual(channel.private(meta,'owner','bridge'),'1')
-        for change in [dict(lastModifyingUser=dict(emailAddress='bridge')),dict(permissions=permissions+[dict(type='anyone')]),
-                       dict(capabilities={}),dict(trashed=True)]:
-            with self.assertRaises(ValueError):
-                channel.private(dict(meta,**change),'owner','bridge')
+    def drive(self, extra=None):
+        self.enterContext(patch.object(core,'service','bridge',create=True))
+        self.enterContext(patch.object(core,'profile',{'sheet':'demo'}))
+        g=self.enterContext(patch.object(core,'g',create=True))
+        perms=[dict(type='user',role='owner',emailAddress=core.owner),
+               dict(type='user',role='writer',emailAddress='bridge')]
+        meta=dict(trashed=False,mimeType='application/vnd.google-apps.spreadsheet',
+                  lastModifyingUser=dict(emailAddress='bridge'),capabilities=dict(canShare=False))
+        pages=[meta,dict(permissions=perms,nextPageToken='second'),dict(permissions=extra or [])]
+        self.cells=[dict(userEnteredValue=dict(stringValue=x)) for x in 'abc']
+        pages.append(dict(sheets=[dict(data=[dict(rowData=[dict(values=self.cells)])])]))
+        g.get.side_effect=[Mock(status_code=200,json=Mock(return_value=x)) for x in pages]
+        return g,dict(meta,permissions=perms)
+
+    def test_sync_and_readers(self):
+        g,_=self.drive([dict(type='user',role=r,emailAddress=r) for r in ('reader','commenter')])
+        channel.verify(core,list('abc'))
+        self.assertEqual(g.get.call_args_list[2].kwargs['params']['pageToken'],'second')
+        self.assertEqual(g.get.call_count,4)
+
+    def test_extra_editor_second_page(self):
+        self.drive([dict(type='user',role='writer',emailAddress='other')])
+        with self.assertRaisesRegex(channel.Denied,'UNTRUSTED_EDITOR'):
+            channel.verify(core,list('abc'))
+
+    def test_acl_denials(self):
+        _,meta=self.drive()
+        perms=meta['permissions']
+        for change,reason in [(dict(trashed=True),'FILE_TRASHED'),(dict(driveId='a'),'SHARED_DRIVE'),
+                              (dict(permissions=[]),'ACL_MISSING'),(dict(permissions=perms[:1]),'SERVICE_NOT_EDITOR'),
+                              (dict(permissions=perms[1:]),'OWNER_MISMATCH')]+[
+                (dict(permissions=perms+[dict(type=t)]),'ACL_PUBLIC') for t in ('anyone','group','domain')]:
+            with self.assertRaisesRegex(channel.Denied,reason):
+                channel.private(dict(meta,**change),core.owner,'bridge')
 
     def test_literal_only(self):
-        with patch.object(core,'g',create=True) as g, patch.object(core,'service','bridge',create=True),patch.object(core,'profile',{'sheet':'demo'}),patch.object(channel,'private',return_value='1'):
-            g.get.return_value.status_code=200
-            cell={'userEnteredValue':dict(formulaValue='=1')}
-            g.get.return_value.json.return_value=dict(sheets=[dict(data=[dict(rowData=[dict(values=[cell])])])])
-            with self.assertRaises(KeyError):
-                channel.verify(core,['a','b','c'])
+        self.drive()
+        self.cells[0]['userEnteredValue']=dict(formulaValue='=1')
+        with self.assertRaisesRegex(channel.Denied,'CELLS_LITERAL_TEXT_REQUIRED'):
+            channel.verify(core,list('abc'))
+
+    def test_command_changed(self):
+        self.drive()
+        with self.assertRaisesRegex(channel.Denied,'COMMAND_CHANGED'):
+            channel.verify(core,list('abd'))
+
+    def test_age(self):
+        from datetime import datetime, timezone, timedelta
+        for offset,code in [(-91,'UTC_EXPIRED'),(30,'UTC_FUTURE')]:
+            with self.assertRaisesRegex(channel.Denied,code):
+                channel.fresh(datetime.now(timezone.utc)+timedelta(seconds=offset))
+
+    def test_partial_acl(self):
+        g,_=self.drive()
+        g.get.side_effect=[Mock(status_code=200,json=Mock(return_value=x)) for x in
+                           [{},dict(permissions=[],nextPageToken='a'),dict(permissions=[],nextPageToken='a')]]
+        with self.assertRaisesRegex(channel.Denied,'ACL_INCOMPLETE'):
+            channel.access(core)
+
+    def test_auto_denial(self):
+        g,_=self.drive()
+        g.get.side_effect=[Mock(status_code=403)]
+        writes=[]
+        def read_row():
+            if len(writes)==3:
+                raise KeyboardInterrupt
+            return [writes[0]['Sterowanie!A4:F10'][0][1],'session','private'] if writes else []
+        with patch.object(core,'read',side_effect=read_row),patch.object(core,'put',side_effect=writes.append),patch.object(core,'Path',side_effect=lambda n:self.root/Path(n).name),patch.object(core.time,'sleep'):
+            with self.assertRaises(KeyboardInterrupt):
+                core.run()
+        self.assertEqual(writes[-1]['Sterowanie!A4:F10'][0][2],'ODMOWA FILE_HTTP_403')
+        g.get.assert_called_once()
+        self.assertTrue(self.worker.queue.empty())
+        self.backup.assert_not_called()
 
     def test_instructions(self):
         self.assertLess(len(chat_access.instructions('x'*100,True)),1500)

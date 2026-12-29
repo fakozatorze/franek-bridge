@@ -1,3 +1,10 @@
+## 2.0.2
+
+- AUTO sprawdza listę uprawnień Drive i treść polecenia niezależnie od zapisu raportów.
+- Dozwoleni są indywidualni czytelnicy i komentujący. Prawo zapisu mają wyłącznie właściciel i konto usługi.
+- Szczegółowa przyczyna odmowy w logu i Sterowanie C4. Brak cyklicznych prób wykonania niezmienionego odrzuconego wiersza.
+- Przed aktualizacją przeczytaj AUTO.md i wykonaj kopię.
+
 ## 2.0.1
 
 - Opcjonalne sesje AUTO z prywatnego arkusza, bez zatwierdzania w panelu. Sprawdź AUTO.md przed aktywacją.

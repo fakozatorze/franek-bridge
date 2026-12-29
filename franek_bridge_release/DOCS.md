@@ -1,4 +1,4 @@
-# Franek Bridge 2.0.1
+# Franek Bridge 2.0.2
 
 [Konfiguracja AUTO, aktualizacja z 2.0.0 i sesje z dwiema kopiami](https://github.com/fakozatorze/franek-bridge/blob/main/AUTO.md)
 
