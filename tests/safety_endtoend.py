@@ -60,8 +60,10 @@ class Offline(unittest.TestCase):
 
     def test_app(self):
         with patch.object(core,'snapshot',return_value={}), patch.object(core,'h',create=True), patch.object(admin,'supervisor') as api:
-            admin.perform('app:core_demo','install',core)
-            api.assert_called_once_with(core.h,'store/addons/core_demo/install',{})
+            api.side_effect=[dict(slug='core_demo',available=True,installed=False,arch=['amd64']),
+                             {},dict(addons=[dict(slug='core_demo',version='1')])]
+            self.assertEqual(admin.perform('app:core_demo','install',core),'ZWERYFIKOWANO')
+            self.assertEqual(api.call_args_list[1].args,(core.h,'store/addons/core_demo/install',{}))
 
     def test_trace(self):
         with patch.object(registry,'command',return_value=[dict(state='stopped',secret='hidden')]):

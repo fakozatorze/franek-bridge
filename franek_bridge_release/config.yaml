@@ -1,7 +1,7 @@
 name: "Franek Bridge Release"
-version: "2.0.0"
+version: "2.0.1"
 slug: franek_bridge_release
-description: "Sterowanie, diagnostyka, kopie Drive i zatwierdzanie zmian w Home Assistant"
+description: "Sterowanie, diagnostyka, kopie Drive i sesje zmian w Home Assistant"
 arch: [amd64]
 startup: application
 boot: auto
@@ -14,9 +14,15 @@ map:
     read_only: false
 hassio_api: true
 hassio_role: manager
-breaking_versions: ["2.0.0"]
+breaking_versions: ["2.0.0", "2.0.1"]
 ingress: true
 ingress_port: 8099
 panel_admin: true
 panel_title: Franek Bridge
 panel_icon: mdi:home-automation
+options:
+  automatic_owner: ""
+  all_supported_devices: false
+schema:
+  automatic_owner: "str?"
+  all_supported_devices: bool
