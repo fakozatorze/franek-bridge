@@ -4,7 +4,7 @@ from datetime import datetime, timezone, timedelta
 from collections import Counter
 L, C, A, G = ([], [], [], '')
 import controls, admin, sys
-VERSION = '2.0.1'
+VERSION = '2.0.2'
 import channel, jobs
 owner = ''
 worker = None
@@ -382,6 +382,7 @@ def extend_devices(s):
 
 def run():
     started = now()
+    previous_row = None
     key, end = ('AUTO',float('inf')) if owner else nonce()
     module = sys.modules[__name__]
     last = ['GOTOWY', '', '', '']
@@ -419,12 +420,24 @@ def run():
             if owner:
                 if expand:
                     extend_devices(s)
-                if (len(a)==3 and all(isinstance(z,str) and 0<len(z)<=40000 for z in a)
-                        and len(a[0])==25 and len(a[1])<=160 and a[0]>=started and a[0]!=last[1]):
+                # An old row normally survives a restart. Ignore it on first sync.
+                if previous_row is None and a and isinstance(a[0],str) and (
+                        a[0].startswith('fb1_') or (len(a[0])==25 and a[0]<started)):
+                    previous_row = list(a)
+                if previous_row is None:
+                    previous_row = []
+                if a and a != previous_row:
+                    previous_row = list(a)
                     try:
                         accepted = channel.claim(module,a,started)
+                        if not accepted:
+                            raise channel.Denied('REPLAY')
                     except Exception as exc:
-                        last = ['ODMOWA - sprawdź właściciela, dostęp i czas UTC '+err(exc), a[0], '', '']
+                        reason = str(exc) if isinstance(exc,channel.Denied) else 'INTERNAL '+err(exc)
+                        print('AUTO ODMOWA',reason)
+                        reference = a[0] if isinstance(a[0],str) and re.fullmatch(
+                            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]00:00',a[0]) else ''
+                        last = ['ODMOWA '+reason, reference, '', '']
             elif fresh(a,key,end):
                 accepted = True
                 key,end = nonce()

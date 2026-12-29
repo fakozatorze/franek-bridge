@@ -1,4 +1,8 @@
-# Franek Bridge 2.0.1 • sesje automatyczne
+# Franek Bridge 2.0.2 • sesje automatyczne
+
+## Aktualizacja z 2.0.1
+
+Przed aktualizacją zapisz pełną kopię i zachowaj klucz odzyskiwania. Pozostaw ustawienia i pliki bez zmian. Po uruchomieniu sprawdź wersję 2.0.2 w Raport B198 i AUTO w Sterowanie A4. Wyślij diagnostics / check zgodnie z protokołem. Porównaj D4 z wysłanym czasem i sprawdź wynik w C4.
 
 ## Przejście z 2.0.0
 
@@ -10,9 +14,19 @@
 
 ## Granice zaufania
 
-Konto Google właściciela i każda aplikacja mogąca pisać w jego imieniu uzyskują możliwość wykonywania poleceń administracyjnych. Utrata konta może oznaczać utratę kontroli nad HA. Dodatek nie ustala tożsamości rozmówcy ChatGPT. Wymaga prywatnego arkusza w Moim dysku z dokładnie dwoma uprawnieniami użytkowników (właściciel i konto usługi jako edytor). Konto usługi musi widzieć pełną listę uprawnień. Dodatkowy zakres drive.metadata.readonly umożliwia mu odczyt metadanych dostępnych plików. Nie udostępniaj mu innych plików.
+AUTO przyjmuje polecenia bez dodatkowego zatwierdzania. Wymaga prywatnego arkusza na Moim dysku. Właściciel, konto usługi z prawem edycji i aplikacje piszące w imieniu tych kont mogą wykonywać polecenia administracyjne. Dodatek nie ustala tożsamości rozmówcy ani autora komórki. Chronić trzeba oba konta i klucze. Nie udostępniaj arkusza innym osobom. Indywidualny czytelnik lub komentujący nie blokuje AUTO, ale może widzieć raporty i historię.
 
-Przy poleceniu mostek sprawdza uprawnienia, ostatnią osobę modyfikującą plik i wersję pliku po obu stronach odczytu surowych komórek. Google podaje ostatniego autora całego pliku. Zmiana równoległa, opóźnienie metadanych lub brak dostępu może spowodować odmowę. Nigdy nie przesyłaj w arkuszu haseł, tokenów ani prywatnych konfiguracji. Traktuj reguły HA i instalowane aplikacje jak kod. Rozważ ryzyko przed włączeniem AUTO.
+Mostek sprawdza aktualne uprawnienia przy odbiorze. Dodatkowy edytor, grupa, domena, dostęp publiczny lub brak wymaganych danych blokują polecenie. Konto usługi używa zakresu drive.metadata.readonly do pobrania metadanych i listy uprawnień. Mostek porównuje treść A2:C2 z ponownym odczytem tekstu źródłowego. Zapis raportu może zmienić wersję pliku i ostatniego autora, dlatego te pola oraz canShare nie decydują o przyjęciu polecenia. Nigdy nie przesyłaj w arkuszu haseł, tokenów ani prywatnych konfiguracji.
+
+## Odmowy AUTO
+
+Sprawdź log aplikacji oraz Sterowanie C4 po udanej synchronizacji. Ten sam odrzucony wiersz nie jest ponawiany przy każdym odczycie. Po usunięciu przyczyny użyj nowego czasu B4.
+
+- OWNER_MISMATCH lub SERVICE_NOT_EDITOR oznacza problem z właścicielem albo edytorem.
+- UNTRUSTED_EDITOR lub ACL_PUBLIC_GROUP_OR_DOMAIN oznacza niedozwolone udostępnienie.
+- FILE_HTTP_403, ACL_HTTP_403 lub CELLS_HTTP_403 wskazuje etap odmowy dostępu do pliku, uprawnień lub komórek.
+- CELLS_LITERAL_TEXT_REQUIRED wymaga trzech pól tekstowych RAW. COMMAND_CHANGED wskazuje zmianę między odczytami.
+- UTC_EXPIRED, UTC_FUTURE i UTC_FORMAT dotyczą czasu. REPLAY oznacza czas już obsłużony lub starszy. Przy błędach REPLAY_STATE sprawdź dostęp do danych dodatku. Nie usuwaj historii w celu ponowienia polecenia.
 
 ## Protokół
 
