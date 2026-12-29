@@ -1,8 +1,8 @@
-# Franek Bridge 2.0.2 • sesje automatyczne
+# Franek Bridge 2.0.3 • sesje automatyczne
 
-## Aktualizacja z 2.0.1
+## Aktualizacja z 2.0.2 lub 2.0.1
 
-Przed aktualizacją zapisz pełną kopię i zachowaj klucz odzyskiwania. Pozostaw ustawienia i pliki bez zmian. Po uruchomieniu sprawdź wersję 2.0.2 w Raport B198 i AUTO w Sterowanie A4. Wyślij diagnostics / check zgodnie z protokołem. Porównaj D4 z wysłanym czasem i sprawdź wynik w C4.
+Przed aktualizacją zapisz pełną kopię i zachowaj klucz odzyskiwania. Pozostaw ustawienia i pliki bez zmian. Po uruchomieniu sprawdź wersję 2.0.3 w Raport B198 i AUTO w Sterowanie A4. Wyślij diagnostics / check zgodnie z protokołem. Porównaj D4 z wysłanym czasem i sprawdź wynik w C4.
 
 ## Przejście z 2.0.0
 
@@ -39,7 +39,7 @@ W Sterowanie A2:C2 zapisuj naraz trzy teksty RAW. W A2 użyj ostatniego czasu UT
 | apply:projekt | kolejna lista | Kontynuacja bez nowej kopii |
 | end:projekt | ok | Po testach kontrola konfiguracji i kopia po |
 | resume_work:projekt | ok | Wznowienie przerwanej sesji po sprawdzeniu stanu, bez powtarzania poleceń |
-| jobs | current, list albo numer zadania | Stan, 10 ostatnich wyników lub jeden ze 100 wyników |
+| jobs | current, queue, list albo numer zadania | Stan, 10 ostatnich wyników lub jeden z 200 wyników |
 | store | list, numer strony od 0 albo identyfikator aplikacji | Katalog Supervisora po 80 pozycji |
 | yaml | list lub nazwa pliku | Lista albo rewizja, liczba linii i typ danych bez treści |
 
@@ -60,3 +60,26 @@ Błąd po rozpoczęciu prac pozostawia sesję przerwaną. Po restarcie nie odtwa
 - Usuwanie wpisów integracji nadal respektuje removable_entries. W AUTO można lokalnie ustawić allow_failed_entries na true dla niedziałających wpisów z domen wskazanych w integrations. Po usunięciu następuje ponowny odczyt wpisów.
 - Aktualizacja przez update:update.ENCJA oczekuje na zainstalowaną wersję po przekroczeniu czasu. Aplikacje są sprawdzane przed instalacją oraz po wykonaniu operacji. Po restarcie aplikacji sprawdzany jest stan uruchomienia. Niespójność opcji powoduje próbę cofnięcia przy stabilnym odczycie.
 - Pełny wykaz poleceń bazowych jest w [dokumentacji](franek_bridge_release/DOCS.md). Zasady AUTO powyżej mają pierwszeństwo.
+
+## Diagnostyka i operacje w 2.0.3
+
+- W B2 wpisuj polecenie, w C2 parametr tekstowy. Operacje zmieniające stan administracyjny umieszczaj w jednej sesji begin, apply, end. Poczekaj na wynik każdego zapisu do arkusza przed nadpisaniem wiersza. Kolejka obsługuje do ośmiu oczekujących pakietów, ale arkusz nadal przyjmuje jeden wiersz na raz.
+- `jobs` z parametrem `queue` pokazuje zadania przyjęte i w toku. Podaj numer zadania, aby odczytać szczegóły. Raport A207:F207 pokazuje numer zadania, pozycję, liczbę operacji, procent, początek i koniec UTC. To postęp operacji w pakiecie. Nie szacuje prędkości przesyłania kopii. 100% oznacza koniec obsługi pakietu. Sprawdź również stage, verification i outcomes.
+- PRZYJĘTO oznacza wpis do kolejki, ZLECONO oznacza wysłanie, WYKONANO oznacza zakończenie wywołania, ZWERYFIKOWANO oznacza pozytywny odczyt kontrolny. Przy NIEPOTWIERDZONE sprawdź stan przed ponowieniem. Po restarcie odczytaj historię, nie powtarzaj automatycznie operacji.
+- Wynik end zawiera backup, after, operations, checks i review. Kontrola porównuje ostatni oczekiwany stan plików, reguł, wpisów, aktualizacji i aplikacji z odczytem HA. Pokazuje do 50 rozbieżności i 50 ostatnich numerów pakietów wymagających kontroli. Nie sprawdza fizycznych skutków. Samo odtworzenie sceny, reload domeny i wysyłka powiadomienia wymagają niezależnej kontroli. Przy błędzie kontroli konfiguracji nie ma kopii końcowej. Rozbieżności poszczególnych zasobów są raportowane przy kopii.
+- Start i stop wymagają dwóch zgodnych odczytów info. Stan error wymaga sprawdzenia logu. Restart potwierdza stan po odpowiedzi, bez pomiaru czasu życia kontenera. Skrypt jest sprawdzany na podstawie pojedynczego nowego śladu trace/list, trace/get i stanu off. Bez kontekstu w odpowiedzi HA unikaj równoległego uruchamiania tego samego skryptu. Okno obserwacji wynosi około dwóch minut plus czas API.
+- Odczyty Google ponawiamy maksymalnie dwukrotnie po timeout, przerwaniu połączenia, HTTP 429 i wybranych 5xx. Nie odtwarzamy zleceń zmieniających system. Po utracie odpowiedzi na zapis sprawdź historię.
+
+### Integracje
+
+`entry_info` z identyfikatorem wpisu zwraca domain, state i revision. Przekaż ten obiekt jako expected. Parametry dla AUTO są tekstem JSON.
+
+- `entry:ID` z `reload` sprawdza loaded i dostępność aktywnych encji, również tych widocznych przed przeładowaniem. Stan unknown także wymaga sprawdzenia.
+- `entry:ID` z `{"action":"remove","expected":{...}}` działa bez dopisywania identyfikatora do profilu tylko dla stanów setup_error, migration_error, setup_retry, not_loaded poza chronionymi domenami. Wcześniejsze reguły dla samego remove pozostają w mocy.
+- `setup_flow:DOMENA` przyjmuje listę do sześciu słowników kolejnych formularzy HA. Przykład struktury `[{"city":"Test"},{"metric":true}]`. Pola muszą odpowiadać formularzowi danej integracji. `configure_entry:ID` przyjmuje `{"expected":{...},"steps":[...]}` do formularzy opcji. Zweryfikuj wartości w HA. Złożone selektory, logowanie i OAuth pozostają w panelu. Nie przesyłaj danych dostępowych w arkuszu. Niedokończony formularz może wymagać zamknięcia w HA.
+
+### YAML i logi
+
+- `main_info` z nazwą configuration.yaml, scripts.yaml, automations.yaml lub scenes.yaml zwraca liczbę linii i rewizję. `main_yaml:NAZWA` przyjmuje np. `{"revision":"…","key":"input_boolean","value":{"fb_test":{"name":"Test"}}}` dla nowej sekcji configuration.yaml. Pozostałe pliki przyjmują nowy klucz fb_ i obiekt value. W listach id jest automatyczne. Obsługiwane są dokumenty blokowe oraz puste {} i []. Nie zmieniaj istniejących sekcji tym poleceniem. Do edycji reguł używaj inspect i rule. Tekst zastanych dyrektyw !include i !secret pozostaje lokalny. Traktuj nowe reguły jak kod.
+- `{"revision":"…","undo":true}` cofa ostatni zgodny zapis tego pliku. Zawsze pobierz świeżą rewizję. Kontrola konfiguracji HA obejmuje wczytywane pliki. Zapis nie uruchamia automatycznie przeładowania. W razie przerwania procesu podczas zapisu sprawdź plik i prywatną rewizję .pending w /data.
+- `logs` z `{"source":"core","level":"error","integration":"met","since":"2026-01-01T10:00:00"}`. Źródła core, supervisor lub app:SLUG. Opcjonalne level (warning, error, critical, all), integration, since i until. Czas według zegara logu, bez przeliczania stref. Wiersze bez daty pomijamy przy filtrze czasu. Wynik zawiera ostatnie 40 dopasowań z pierwszych 1 024 000 bajtów. Wysyłamy jedynie czas, kategorię i wybrane słowa diagnostyczne.

@@ -1,11 +1,17 @@
 """Reviewed management operations, with fixed API paths and redacted reports."""
 import hashlib
+from pathlib import Path
+import verify
+import logview
+import main_yaml
+STOP = Path('/config/STOP')
+PROTECTED = {'hassio','homeassistant','auth','cloud','backup','http','websocket_api','network','system_log','frontend','default_config','config','recorder','api','mobile_app','google_drive'}
 import json
 import re
 import registry
 from vault import require, supervisor, ROOT
 
-OPS = {'card', 'repository', 'entry', 'setup', 'rule', 'rollback', 'mobile', 'account', 'app_options',
+OPS = {'main_yaml','configure_entry','setup_flow','card', 'repository', 'entry', 'setup', 'rule', 'rollback', 'mobile', 'account', 'app_options',
        'dashboard_undo', 'helper', 'host_reboot', 'schedule'}
 SLUG = '[a-z0-9_]+'
 ID = '[A-Za-z0-9_-]+'
@@ -22,6 +28,12 @@ def rule_path(target):
 
 
 def report(e, v, core):
+    if e == 'main_info':
+        return json.dumps(main_yaml.info(v))
+    if e == 'entry_info':
+        return json.dumps(entry_info(v))
+    if e == 'logs' and v.startswith('{'):
+        return logview.report(core,v)
     if e == 'dashboard':
         require(re.fullmatch('fb-[a-z0-9-]+',v))
         panel = registry.command('lovelace/config',url_path=v)
@@ -89,6 +101,25 @@ def edit(target, payload, undo, core, folder):
 
 def perform(e,v,core,folder):
     op, _, target = e.partition(':')
+    if op=='main_yaml':
+        return main_yaml.edit(target,v,core,folder)
+    if op=='setup_flow':
+        require(getattr(core,'owner','') and re.fullmatch(SLUG,target))
+        require(target in core.ha('config/config_entries/flow_handlers'))
+        return flow(core,target,json.loads(v))
+    if op=='configure_entry' or (op=='entry' and v.startswith('{')):
+        require(getattr(core,'owner',''))
+        payload = json.loads(v)
+        current = entry_info(target)
+        require(current['domain'] not in PROTECTED and payload['expected']==current)
+        if op=='configure_entry':
+            return flow(core,current['domain'],payload['steps'],target)
+        require(payload['action']=='remove' and current['state'] in
+                ('setup_error','migration_error','setup_retry','not_loaded'))
+        require(entry_info(target)==current)
+        response = core.h.delete(core.B+'config/config_entries/entry/'+target,timeout=45,allow_redirects=False)
+        require(200<=response.status_code<300 and target not in verify.entries())
+        return 'USUNIĘTO WPIS'
     if op == 'card':
         return registry.cards(v, folder, core.save)
     if op in ('rule','rollback'):
@@ -119,7 +150,9 @@ def perform(e,v,core,folder):
     elif op == 'entry':
         require(re.fullmatch(ID,target))
         if v == 'reload':
+            expected = verify.entities(target)
             core.ha('services/homeassistant/reload_config_entry', dict(entry_id=target))
+            return verify.loaded(core,target,STOP,expected)
         else:
             require(v=='remove')
             if target not in core.profile.get('removable_entries',[]):
@@ -134,15 +167,7 @@ def perform(e,v,core,folder):
             return 'USUNIĘTO WPIS'
     elif op == 'setup':
         require(re.fullmatch(SLUG,target) and target in core.profile.get('integrations',[]))
-        fields = json.loads(v)
-        require(type(fields) is dict and not re.search('password|secret|token|key|auth',v,re.I))
-        path = 'config/config_entries/flow'
-        flow = core.ha(path,dict(handler=target,show_advanced_options=False))
-        if flow['type']=='form':
-            require(re.fullmatch(ID,flow['flow_id']))
-            flow = core.ha(path+'/'+flow['flow_id'],fields)
-        if flow['type']!='create_entry':
-            return 'NIEPOTWIERDZONE - dokończ w HA'
+        return flow(core,target,[json.loads(v)])
     elif op == 'app_options':
         require(re.fullmatch(SLUG,target) and target not in ('self','supervisor')
                 and not target.endswith('franek_bridge_release'))
@@ -186,3 +211,40 @@ def perform(e,v,core,folder):
     else:
         raise ValueError()
     return 'ZLECONO'
+
+
+def entry_info(target):
+    require(re.fullmatch(ID,target))
+    row = verify.entries()[target]
+    return dict(domain=row['domain'],state=row['state'],revision=digest(row))
+
+
+def flow(core,domain,steps,entry=None):
+    require(re.fullmatch(SLUG,domain) and domain not in PROTECTED)
+    require(type(steps) is list and 1<=len(steps)<=6)
+    for fields in steps:
+        require(type(fields) is dict and not re.search(
+            'password|passphrase|secret|token|key|auth|credential|pin|cookie|username|://|bearer',
+            json.dumps(fields),re.I))
+        require(all(type(x) in (str,int,float,bool) for x in fields.values()))
+    path = 'config/config_entries/'+('options/' if entry else '')+'flow'
+    data = core.ha(path,dict(handler=entry) if entry else dict(handler=domain,show_advanced_options=False))
+    for fields in steps:
+        if data['type']!='form' or data.get('errors'):
+            break
+        require(re.fullmatch(ID,data['flow_id']))
+        schema = data.get('data_schema',[])
+        require(set(fields)<={x['name'] for x in schema})
+        require(not any('password' in json.dumps(x).lower() for x in schema))
+        data = core.ha(path+'/'+data['flow_id'],fields)
+    if data['type']!='create_entry':
+        return 'NIEPOTWIERDZONE – formularz wymaga obsługi w HA'
+    created = data.get('result') or {}
+    key = entry or (created.get('entry_id') if isinstance(created,dict) else None)
+    if not key:
+        return 'ZLECONO'
+    require(re.fullmatch(ID,key) and verify.entries()[key]['domain']==domain)
+    result = verify.loaded(core,key,STOP)
+    if entry and result=='ZWERYFIKOWANO':
+        return 'WYKONANO OPCJE – wpis załadowany, sprawdź wartości'
+    return result+' '+key

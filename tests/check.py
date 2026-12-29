@@ -5,7 +5,7 @@ sys.path.insert(0, os.getcwd())
 import test as t
 t.setup({'sheet': 'x' * 25, **{n: [d + '.test_' + str(i) for i in range(count)] for n, d, count in [('lights', 'light', 5), ('automation', 'automation', 3), ('climate', 'climate', 3)]}})
 from unittest.mock import Mock, patch
-assert yaml.safe_load(open('config.yaml'))['version'] == '2.0.2'
+assert yaml.safe_load(open('config.yaml'))['version'] == '2.0.3'
 l = t.L[0]
 c = t.C[0]
 a = t.A[0]
@@ -54,7 +54,7 @@ assert t.build('automation', 'fb_abc', dict(p, sun='sunset', days=['mon']), s)['
 reject(t.build, 'script', 'fb_abc', {'steps': [[c, 32]]}, s)
 reject(t.build, 'script', 'fb_abc', {'steps': [['shell_command.xxx', 'on']]}, s)
 e = 'update.franek_bridge_release_update'
-ss = {e: dict(state='on', attributes=dict(installed_version='2.0.2', latest_version='2.1.0', supported_features=9, in_progress=False))}
+ss = {e: dict(state='on', attributes=dict(installed_version='2.0.3', latest_version='2.1.0', supported_features=9, in_progress=False))}
 with patch.object(t, 'ha') as m:
     reject(t.upgrade, '2.1.0', {})
     reject(t.upgrade, '2.2.0', ss)
@@ -84,4 +84,4 @@ assert len(put.call_args_list[0].args[0]['Raport!A213:E300'])==88
 with patch.object(t,'ha') as m:
     reject(t.upgrade,'2.1.0',{foreign:ss[e]})
     assert not m.called
-print('OK 2.0.2')
+print('OK 2.0.3')

@@ -1,4 +1,5 @@
 """AUTO trusts the private file's writers. Drive metadata is not cell authorship."""
+import retry_read
 import json
 from datetime import datetime, timezone
 import requests
@@ -16,7 +17,7 @@ def check(ok, reason):
 
 def fetch(core, url, params, step):
     try:
-        response = core.g.get(url, params=params, timeout=12, allow_redirects=False)
+        response = retry_read.get(core.g, url, params=params, timeout=12, allow_redirects=False)
         if not 200 <= response.status_code < 300:
             raise Denied(f'{step}_HTTP_{response.status_code}')
         result = checked(response).json()

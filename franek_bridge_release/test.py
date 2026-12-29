@@ -1,10 +1,11 @@
 import os, time, json, re, secrets, math
+import retry_read
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from collections import Counter
 L, C, A, G = ([], [], [], '')
 import controls, admin, sys
-VERSION = '2.0.2'
+VERSION = '2.0.3'
 import channel, jobs
 owner = ''
 worker = None
@@ -34,7 +35,7 @@ def need(x):
         raise ValueError('rejected')
 
 def err(e):
-    return type(e).__name__ + ' ' + str(getattr(getattr(e, 'response', None), 'status_code', ''))
+    return admin.verify.status(e)
 
 def ha(path, data=None, missing=False, raw=False, params=None):
     r = h.request('GET' if data is None else 'POST', B + path, json=data, params=params, timeout=(10, 180 if path=='services/update/install' else 30), allow_redirects=False)
@@ -51,7 +52,7 @@ def put(parts):
     r.raise_for_status()
 
 def read():
-    r = g.get(G + '/Sterowanie!A2:C2', params={'valueRenderOption': 'FORMULA'}, timeout=8)
+    r = retry_read.get(g, G + '/Sterowanie!A2:C2', params={'valueRenderOption': 'FORMULA'}, timeout=8)
     r.raise_for_status()
     return (r.json().get('values') or [[]])[0]
 
@@ -267,6 +268,8 @@ def config(cmd, payload, s):
             need(len(ids) == 1)
             entity = ids[0]
         need(entity in s and s[entity]['attributes'].get('friendly_name') == 'FB ' + key[3:].replace('_', ' '))
+        if kind=='script':
+            return admin.verify.script(ha,key,admin.CONFIG/'STOP')
         ha('services/' + kind + '/turn_on', {'entity_id': entity})
         return 'WYSŁANO ' + entity
     if op == 'check':
@@ -339,7 +342,7 @@ def execute(e, v, s):
     if e == 'logs' and v == 'summary':
         put({'Raport!A1:E50': pad(diagnostic(), 50, 5)})
         return 'LOGI OK'
-    if e in ('dashboard','inspect','trace','repositories','logs','integrations','hacs'):
+    if e in ('main_info','entry_info','dashboard','inspect','trace','repositories','logs','integrations','hacs'):
         return admin.management.report(e, v, sys.modules[__name__])
     if e == 'history':
         put({'Raport!A53:C152': pad(history(v), 100, 3)})
@@ -454,7 +457,8 @@ def run():
                 if not owner or (e not in ('jobs','store','diagnostics','access','report') and
                                  not last[0].startswith('W KOLEJCE')):
                     next_sync = 0
-                s = snapshot()
+                if not last[0].startswith('W KOLEJCE') and (e in L+C+A or e in ('batch','resume') or e in profile.get('switches',[])+profile.get('covers',[])):
+                    s = snapshot()
             stamp = now()
             parts = {'Sterowanie!A4:F10': [[key, stamp] + last, ['Encja', 'Stan HA']] + [[e, s.get(e, {}).get('state', 'brak')] for e in L[:5]]}
             progress = admin.DATA / 'progress.json'
@@ -463,6 +467,7 @@ def run():
                 job = json.loads(progress.read_text())
                 parts['Raport!A203:D203'] = [[job['ticket'], job['stage'], job['done'], job.get('backup', '')]]
             if worker:
+                parts['Raport!A207:F207'] = [[job.get(k,'') for k in ('ticket','operation','total','percent','started','ended')]]
                 parts['Raport!A204:D204'] = [[worker.work.get('group',''), worker.queue.qsize(),
                                               job.get('after',''), 'AUTO']]
             sync = time.monotonic() >= next_sync

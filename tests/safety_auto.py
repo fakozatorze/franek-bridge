@@ -45,7 +45,9 @@ class Auto(unittest.TestCase):
         self.assertEqual(len(json.loads(self.worker.status('list'))),3)
 
     def test_one(self):
-        self.assertEqual(self.run_job('session')['stage'],'ZAKOŃCZONO')
+        result = self.run_job('session')
+        self.assertEqual(result['stage'],'ZAKOŃCZONO - SPRAWDŹ EFEKT')
+        self.assertEqual(result['verification'],['WYKONANO'])
         self.assertEqual(self.backup.call_count,2)
 
     def test_async(self):
@@ -95,7 +97,10 @@ class Auto(unittest.TestCase):
 
     def test_conflict(self):
         self.run_job('begin:a')
-        self.assertIn('STOP',self.run_job('apply:b')['stage'])
+        with self.assertRaisesRegex(ValueError,'KONFLIKT SESJI'):
+            self.submit('apply:b')
+        self.assertTrue(self.worker.queue.empty())
+        self.assertFalse(self.worker.work.get('interrupted'))
         self.assertEqual(self.worker.work['group'],'a')
 
     def test_update_timeout(self):
